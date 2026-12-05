@@ -279,3 +279,14 @@ test('cancelWhere cancels matching records and ends notices', async () => {
   assert.equal(transport.sent.length, 0)
   engine.dispose()
 })
+
+test('dispose clears pending notice projections before tearing down', () => {
+  const ends: string[] = []
+  const { engine } = harness({}, (event, outcome) => {
+    ends.push(`${event.kind}:${outcome}`)
+  })
+  engine.begin(makeEvent({ kind: 'notice', callId: 'notice-dispose', oneShot: true, noticeTitle: 'Build done' }))
+  engine.dispose()
+  assert.equal(engine.pendingCount, 0)
+  assert.deepEqual(ends, ['notice:suppressed'])
+})

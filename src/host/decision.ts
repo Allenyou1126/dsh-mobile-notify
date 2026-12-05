@@ -116,7 +116,10 @@ export class DecisionEngine {
 
   /** Release all timers and listeners. */
   public dispose(): void {
-    for (const record of [...this.records.values()]) this.delete(record.baseKey)
+    // A notice still waiting for its ack must clear its Session projection
+    // before the engine goes away; otherwise the Client republishes a phantom
+    // card on the next core restart.
+    this.cancelWhere(() => true)
     this.unsubscribe()
   }
 

@@ -1,7 +1,8 @@
 /**
- * Build the two faces of the bundle.
+ * Build the bundle.
  *
- * Host: plain ESM for Node. DSH-provided packages stay external.
+ * Host: three plain ESM entries (core, events, tool) for Node. DSH-provided
+ * packages stay external.
  * Client: one CJS bundle wrapped in the DSH module-loader handshake. React and
  * the JSX runtime are supplied by the page, never bundled.
  */
@@ -30,17 +31,25 @@ const clientExternal = [
   'react/jsx-dev-runtime',
 ]
 
-await build({
-  entryPoints: [resolve(ROOT, 'src/index.ts')],
-  outfile: resolve(ROOT, 'lib/index.js'),
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  target: ['node24'],
-  sourcemap: true,
-  external: hostExternal,
-  logLevel: 'info',
-})
+const hostEntries = [
+  ['src/index.ts', 'lib/index.js'],
+  ['src/events-plugin.ts', 'lib/events.js'],
+  ['src/tool-plugin.ts', 'lib/tool.js'],
+]
+
+for (const [entry, outfile] of hostEntries) {
+  await build({
+    entryPoints: [resolve(ROOT, entry)],
+    outfile: resolve(ROOT, outfile),
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node24'],
+    sourcemap: true,
+    external: hostExternal,
+    logLevel: 'info',
+  })
+}
 
 await build({
   entryPoints: [resolve(ROOT, 'src/client/index.ts')],
@@ -61,4 +70,4 @@ await build({
   logLevel: 'info',
 })
 
-console.log(`built ${NAME} → lib/index.js, lib/client.js`)
+console.log(`built ${NAME} → lib/index.js, lib/events.js, lib/tool.js, lib/client.js`)

@@ -1,10 +1,16 @@
-# dsh-mobile-notify bundle patch: mount the Host half.
+# dsh-mobile-notify bundle patch: three independently switchable layers.
 #
-# The browser half is discovered through package.json's `dsh.client` and
-# exports["./client"]. The Host half owns routes, events, presence/ack, and the
-# Server酱³ fallback. Non-secret settings are edited in
-# Plugins → 移动通知 → Configuration; SendKey is stored in DSH credentials.
-# This default lets the plugin start and expose that page before any file edit.
+# core   (package root) owns the web-first transport and decision engine and
+#        provides the `mobileNotify` service. It also owns the browser half,
+#        which is discovered through package.json's `dsh.client` and
+#        exports["./client"].
+# events (package subpath) watches approval/question/turn events and calls core.
+# tool   (package subpath) registers the model-facing `mobile_notify` tool.
+#
+# Disabling core leaves events/tool waiting for the service; disabling either
+# of them leaves the others independent. Non-secret settings stay on the core
+# row and are edited in Plugins → 移动通知 → Configuration; SendKey is stored in
+# DSH credentials.
 
 - insert:
     - id: dsh-mobile-notify
@@ -14,3 +20,7 @@
         # Configuration page before any file edit. Change it in the page or
         # override this row in the profile patch.
         publicBase: 'https://dsh.allenyou.top/'
+    - id: dsh-mobile-notify-events
+      name: 'dsh-mobile-notify/events'
+    - id: dsh-mobile-notify-tool
+      name: 'dsh-mobile-notify/tool'

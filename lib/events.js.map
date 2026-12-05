@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../src/events-plugin.ts"],
+  "sourcesContent": ["/** Event-trigger layer: moved from the core entry in Task 3. */\nexport const name = 'dsh-mobile-notify-events'\n\nexport function apply(): void {}\n"],
+  "mappings": ";AACO,IAAM,OAAO;AAEb,SAAS,QAAc;AAAC;",
+  "names": []
+}

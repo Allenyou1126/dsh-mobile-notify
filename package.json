@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-notify",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Web-first notifications for DeepSeek Harness approvals/questions, with Server酱³ App fallback, scopen deep links, a model-facing mobile_notify tool, and per-conversation turn-done controls.",
@@ -24,6 +24,8 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./events": "./lib/events.js",
+    "./tool": "./lib/tool.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",

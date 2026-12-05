@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../src/tool-plugin.ts"],
+  "sourcesContent": ["/** Model-tool layer: moved from the core entry in Task 4. */\nexport const name = 'dsh-mobile-notify-tool'\n\nexport function apply(): void {}\n"],
+  "mappings": ";AACO,IAAM,OAAO;AAEb,SAAS,QAAc;AAAC;",
+  "names": []
+}

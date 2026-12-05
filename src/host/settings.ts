@@ -6,6 +6,7 @@ import { isSendkey } from '../shared/serverchan.ts'
 import type { KindTagKey, TagConfig } from '../shared/tags.ts'
 import type { CredentialsLike, SendkeyStatus } from './credentials.ts'
 import { sendkeyStatus, writeSendkey } from './credentials.ts'
+import type { LayerStatus } from './service.ts'
 import type { Logger } from './types.ts'
 
 export interface SettingsConfig {
@@ -26,6 +27,8 @@ export interface SettingsView {
   editable: boolean
   sendkey: SendkeyStatus & { available: boolean }
   settings: SettingsConfig
+  /** Present when the route attaches the live row availability. */
+  layers?: LayerStatus
 }
 
 export interface SettingsWriteInput {

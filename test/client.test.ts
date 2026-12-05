@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildAckPayload } from '../src/client/ack.ts'
-import { parseClientConfig } from '../src/client/config.ts'
+import { parseClientConfig, pendingKindAllowed } from '../src/client/config.ts'
 import { decideDelivery, kindTitle, notificationTitle, summarizePending } from '../src/client/delivery.ts'
 import { buildPresencePayload, environmentWithShell } from '../src/client/presence.ts'
 import { DEFAULT_CLIENT_CONFIG, type ClientConfig, type PendingItem } from '../src/client/types.ts'
@@ -183,6 +183,9 @@ test('parseClientConfig validates fields and falls back safely', () => {
       webNotification: true,
       inPageCountsAsDelivered: false,
       turnDone: true,
+      eventsLayer: false,
+      toolLayer: true,
+      events: { approval: true, question: false, planReview: true },
       settleMs: 300,
       detail: 'title',
       includeSessionTitle: false,
@@ -195,6 +198,9 @@ test('parseClientConfig validates fields and falls back safely', () => {
     webNotification: true,
     inPageCountsAsDelivered: false,
     turnDone: true,
+    eventsLayer: false,
+    toolLayer: true,
+    events: { approval: true, question: false, planReview: true },
     settleMs: 300,
     detail: 'title',
     includeSessionTitle: false,
@@ -205,6 +211,22 @@ test('parseClientConfig validates fields and falls back safely', () => {
   assert.equal(parseClientConfig({ client: {} })?.settleMs, DEFAULT_CLIENT_CONFIG.settleMs)
   assert.equal(parseClientConfig({ client: { settleMs: 99999 } })?.settleMs, DEFAULT_CLIENT_CONFIG.settleMs)
   assert.equal(parseClientConfig({ client: { detail: 'nope' } })?.detail, DEFAULT_CLIENT_CONFIG.detail)
+  assert.deepEqual(
+    parseClientConfig({ layers: { events: false, tool: false }, client: {} }),
+    { ...DEFAULT_CLIENT_CONFIG, eventsLayer: false, toolLayer: false },
+  )
+})
+
+test('pendingKindAllowed gates each kind by its layer and switch', () => {
+  assert.equal(pendingKindAllowed('approval', config()), true)
+  assert.equal(pendingKindAllowed('approval', config({ eventsLayer: false })), false)
+  assert.equal(pendingKindAllowed('approval', config({ events: { approval: false, question: true, planReview: true } })), false)
+  assert.equal(pendingKindAllowed('question', config({ events: { approval: true, question: false, planReview: true } })), false)
+  assert.equal(pendingKindAllowed('plan-review', config({ events: { approval: true, question: true, planReview: false } })), false)
+  assert.equal(pendingKindAllowed('turn', config({ turnDone: false })), false)
+  assert.equal(pendingKindAllowed('turn', config({ turnDone: true })), true)
+  assert.equal(pendingKindAllowed('notice', config({ toolLayer: false })), false)
+  assert.equal(pendingKindAllowed('notice', config({ toolLayer: true })), true)
 })
 
 test('presence payload includes the shell override and required contract fields', () => {

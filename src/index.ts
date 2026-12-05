@@ -74,13 +74,14 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
 
   // The capability layer other bundle rows (events/tool) consume. They resolve
   // it per operation, so a core restart never leaves a retired engine behind.
-  ctx.provide(MOBILE_NOTIFY_SERVICE, createMobileNotifyService({
+  const service = createMobileNotifyService({
     config,
     clock,
     engine,
     sessionState,
     hasService: name => ctx.get(name) !== undefined,
-  }))
+  })
+  ctx.provide(MOBILE_NOTIFY_SERVICE, service)
 
   ctx.effect(
     () => registerRoutes(
@@ -91,10 +92,11 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
         engine,
         logger: ctx.logger,
         clock,
-        version: '0.3.2',
+        version: '0.4.0',
         health,
         settings,
         sendTest: signal => transport.sendTest(signal),
+        layers: () => service.layers(),
         projectionStatus: () => sessionState.status(),
         setSessionTurnDone: (sessionId, turnDone) => {
           const session = ctx.sessions.get(sessionId)

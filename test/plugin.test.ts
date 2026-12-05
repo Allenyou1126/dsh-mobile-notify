@@ -68,7 +68,7 @@ interface FakeContext {
   cleanups: Array<() => void>
 }
 
-function makeContext(): FakeContext {
+function makeContext(extra: Record<string, unknown> = {}): FakeContext {
   const routes = new Map<string, Route>()
   const listeners = new Map<string, (...args: unknown[]) => unknown>()
   const tools: ToolDefinition[] = []
@@ -89,7 +89,7 @@ function makeContext(): FakeContext {
       },
     },
     sessions: { get: (id: string) => id === 'session-1' ? { id, header: {} } : undefined },
-    get: (name: string) => name === 'tools' ? toolsService : undefined,
+    get: (name: string) => name === 'tools' ? toolsService : extra[name],
     on: (event: string, listener: (...args: unknown[]) => unknown) => {
       listeners.set(event, listener)
     },
@@ -169,10 +169,12 @@ test('presence and health routes work through the fake web server', async () => 
     transport: string
     pending: number
     presence: { web: number }
+    layers: { events: boolean; tool: boolean }
   }
   assert.equal(payload.transport, 'dryRun')
   assert.equal(payload.pending, 0)
   assert.equal(payload.presence.web, 1)
+  assert.deepEqual(payload.layers, { events: false, tool: false })
   assert.doesNotMatch(healthRes.body, /sctp|sendkey|publicBase/u)
   for (const cleanup of fake.cleanups.reverse()) cleanup()
 })
@@ -203,12 +205,51 @@ test('settings route shares one path for GET and PUT', async () => {
   const getRes = makeResponse()
   await route.handler(makeRequest('GET'), getRes)
   assert.equal(getRes.status, 200)
-  const view = JSON.parse(getRes.body) as { editable: boolean; settings: object }
+  const view = JSON.parse(getRes.body) as { editable: boolean; settings: object; layers: { events: boolean; tool: boolean } }
   assert.equal(view.editable, false)
+  assert.deepEqual(view.layers, { events: false, tool: false })
 
   const putRes = makeResponse()
   await route.handler(makeRequest('PUT', { settings: view.settings }), putRes)
   assert.equal(putRes.status, 503)
+  for (const cleanup of fake.cleanups.reverse()) cleanup()
+})
+
+test('client config exposes layer availability and event switches', async () => {
+  const fake = makeContext()
+  apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
+  const route = fake.routes.get('/mobile/config')
+  assert.ok(route !== undefined)
+  const res = makeResponse()
+  await route.handler(makeRequest('GET'), res)
+  assert.equal(res.status, 200)
+  const payload = JSON.parse(res.body) as {
+    layers: { events: boolean; tool: boolean }
+    client: {
+      eventsLayer: boolean
+      toolLayer: boolean
+      events: { approval: boolean; question: boolean; planReview: boolean }
+    }
+  }
+  assert.deepEqual(payload.layers, { events: false, tool: false })
+  assert.equal(payload.client.eventsLayer, false)
+  assert.equal(payload.client.toolLayer, false)
+  assert.deepEqual(payload.client.events, { approval: true, question: true, planReview: true })
+  for (const cleanup of fake.cleanups.reverse()) cleanup()
+})
+
+test('client config reports markers from the active events and tool rows', async () => {
+  const fake = makeContext({
+    mobileNotifyEvents: { contract: 1 },
+    mobileNotifyTool: { contract: 1 },
+  })
+  apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
+  const route = fake.routes.get('/mobile/config')
+  assert.ok(route !== undefined)
+  const res = makeResponse()
+  await route.handler(makeRequest('GET'), res)
+  const payload = JSON.parse(res.body) as { layers: { events: boolean; tool: boolean } }
+  assert.deepEqual(payload.layers, { events: true, tool: true })
   for (const cleanup of fake.cleanups.reverse()) cleanup()
 })
 

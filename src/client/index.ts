@@ -11,7 +11,7 @@ import {
   summarizePending,
 } from './delivery.ts'
 import { dictionaries, NS, type Translate } from './locale.ts'
-import { parseClientConfig } from './config.ts'
+import { parseClientConfig, pendingKindAllowed } from './config.ts'
 import { postJson, putJson, requestJson } from './http.ts'
 import { TurnTracker } from './turn.ts'
 import {
@@ -42,6 +42,7 @@ export const inject = ['sessions', 'slots', 'locale', 'uiSession', 'uiSession.se
 const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u
 const CLIENT_ID_STORAGE = 'dsh-mobile-notify:clientId'
 const HEARTBEAT_MS = 10_000
+const CONFIG_REFRESH_MS = 60_000
 const SESSION_RETRY_MS = 300
 const SESSION_RETRY_LIMIT = 17
 
@@ -161,6 +162,10 @@ export function apply(ctx: ClientContext): void {
   let bannerAvailable = false
   let shellForeground: boolean | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
+  let configRefresh: ReturnType<typeof setInterval> | undefined
+  let configInflight = false
+  let configDirty = false
+  let configErrorLogged = false
   let presenceInflight = false
   let presenceDirty = false
   let presenceErrorLogged = false
@@ -177,6 +182,11 @@ export function apply(ctx: ClientContext): void {
   }
 
   function syncNotices(): void {
+    if (!config.toolLayer) {
+      for (const record of publishedNotices.values()) record.dispose()
+      publishedNotices.clear()
+      return
+    }
     if (publishNotice === undefined) return
     try {
       const snapshot = ctx.sessions.list.getSnapshot()
@@ -240,6 +250,59 @@ export function apply(ctx: ClientContext): void {
     heartbeat = undefined
   }
 
+  function startConfigRefresh(): void {
+    if (configRefresh !== undefined) return
+    configRefresh = setInterval(() => { void refreshConfig() }, CONFIG_REFRESH_MS)
+    ;(configRefresh as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.()
+  }
+
+  function stopConfigRefresh(): void {
+    if (configRefresh === undefined) return
+    clearInterval(configRefresh)
+    configRefresh = undefined
+  }
+
+  function applyConfig(next: ClientConfig): void {
+    config = next
+    if (!config.eventsLayer) turns.clear()
+    for (const [key, record] of [...tracked]) {
+      if (!pendingKindAllowed(record.item.kind, config)) removeTracked(key)
+    }
+    syncNotices()
+    updateBanner()
+    scan()
+  }
+
+  async function refreshConfig(): Promise<void> {
+    if (!active) return
+    if (configInflight) {
+      configDirty = true
+      return
+    }
+    configInflight = true
+    try {
+      do {
+        configDirty = false
+        try {
+          const response = await requestJson('/mobile/config', { headers: { accept: 'application/json' } }, 3000)
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const parsed = parseClientConfig(await response.json())
+          if (parsed !== undefined && active) {
+            configErrorLogged = false
+            applyConfig(parsed)
+          }
+        } catch (error) {
+          if (!configErrorLogged) {
+            configErrorLogged = true
+            console.debug('dsh-mobile-notify: client config fetch failed; keeping current config', error)
+          }
+        }
+      } while (configDirty && active)
+    } finally {
+      configInflight = false
+    }
+  }
+
   function failPendingInPage(): void {
     for (const record of tracked.values()) {
       if (record.mode === 'in-page' && !record.acked) {
@@ -251,9 +314,13 @@ export function apply(ctx: ClientContext): void {
   function syncPresence(): void {
     if (!active) return
     sendPresence()
-    if (currentEnvironment().visibility === 'visible') startHeartbeat()
+    if (currentEnvironment().visibility === 'visible') {
+      startHeartbeat()
+      startConfigRefresh()
+    }
     else {
       stopHeartbeat()
+      stopConfigRefresh()
       failPendingInPage()
     }
   }
@@ -311,11 +378,15 @@ export function apply(ctx: ClientContext): void {
 
   function onVisibility(): void {
     syncPresence()
-    if (currentEnvironment().visibility === 'visible') scan()
+    if (currentEnvironment().visibility === 'visible') {
+      scan()
+      void refreshConfig()
+    }
   }
 
   function onFocus(): void {
     sendPresence()
+    void refreshConfig()
   }
 
   function onBlur(): void {
@@ -431,6 +502,7 @@ export function apply(ctx: ClientContext): void {
     const items: BannerItem[] = []
     for (const record of tracked.values()) {
       if (!record.notified) continue
+      if (!pendingKindAllowed(record.item.kind, config)) continue
       if (record.mode === 'in-page' && record.suppressCard === true) continue
       const generic = config.detail === 'generic'
       items.push({
@@ -465,7 +537,7 @@ export function apply(ctx: ClientContext): void {
   }
 
   function notifyTurnDone(sessionId: string): void {
-    if (!active || !config.turnDone || !config.webNotification) return
+    if (!active || !config.eventsLayer || !config.turnDone || !config.webNotification) return
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
     if (ctx.sessions.list.getSnapshot().byId[sessionId]?.origin === 'subagent') return
     const item: PendingItem = {
@@ -528,6 +600,7 @@ export function apply(ctx: ClientContext): void {
         if (wait === undefined) continue
         const item = normalizePending(ctx, sessionId, wait)
         if (item === undefined) continue
+        if (!pendingKindAllowed(item.kind, config)) continue
         seen.add(item.key)
         if (tracked.has(item.key)) continue
         const record: Tracked = {
@@ -539,10 +612,14 @@ export function apply(ctx: ClientContext): void {
         tracked.set(item.key, record)
         record.settleTimer = setTimeout(() => settle(record), config.settleMs)
       }
-      for (const key of [...tracked.keys()]) {
-        if (!seen.has(key)) removeTracked(key)
+      for (const [key, record] of [...tracked]) {
+        if (!seen.has(key) || !pendingKindAllowed(record.item.kind, config)) removeTracked(key)
       }
-      for (const sessionId of turns.update(status)) notifyTurnDone(sessionId)
+      if (config.eventsLayer) {
+        for (const sessionId of turns.update(status)) notifyTurnDone(sessionId)
+      } else {
+        turns.clear()
+      }
       updateBanner()
     } catch (error) {
       console.debug('dsh-mobile-notify: sessionStatus scan failed', error)
@@ -750,23 +827,12 @@ export function apply(ctx: ClientContext): void {
   }
   syncPresence()
 
-  void (async () => {
-    try {
-      const response = await requestJson('/mobile/config', { headers: { accept: 'application/json' } }, 3000)
-      if (!response.ok) return
-      const parsed = parseClientConfig(await response.json())
-      if (parsed !== undefined && active) {
-        config = parsed
-        updateBanner()
-      }
-    } catch (error) {
-      console.debug('dsh-mobile-notify: client config fetch failed; using defaults', error)
-    }
-  })()
+  void refreshConfig()
 
   ctx.effect(() => () => {
     active = false
     stopHeartbeat()
+    stopConfigRefresh()
     unsubscribeStatus?.()
     unsubscribeStatus = undefined
     if (typeof document !== 'undefined') {

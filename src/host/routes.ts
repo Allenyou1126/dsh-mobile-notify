@@ -5,6 +5,7 @@ import type { Clock } from './clock.ts'
 import type { DecisionEngine } from './decision.ts'
 import type { PresenceStore } from './presence.ts'
 import { RateLimiter } from './rate-limit.ts'
+import type { LayerStatus } from './service.ts'
 import { SettingsError, type SettingsService } from './settings.ts'
 import type {
   AckInput,
@@ -42,6 +43,7 @@ export interface RoutesDeps {
   health: { lastPush?: LastPush }
   settings: SettingsService
   sendTest: (signal: AbortSignal) => Promise<PushResult>
+  layers: () => LayerStatus
   setSessionTurnDone: (sessionId: string, turnDone: boolean | null) => boolean | Promise<boolean>
   projectionStatus: () => string
 }
@@ -316,14 +318,22 @@ function bootstrap(res: ServerResponse, deps: RoutesDeps): void {
   }
 }
 
-function clientConfig(config: EffectiveConfig): unknown {
+function clientConfig(config: EffectiveConfig, layers: LayerStatus): unknown {
   return {
     contract: 1,
+    layers,
     client: {
       inPage: config.notify.inPage,
       webNotification: config.notify.webNotification,
       inPageCountsAsDelivered: config.notify.inPageCountsAsDelivered,
       turnDone: config.notify.turnDone,
+      eventsLayer: layers.events,
+      toolLayer: layers.tool,
+      events: {
+        approval: config.notify.approval,
+        question: config.notify.question,
+        planReview: config.notify.planReview,
+      },
       settleMs: config.notify.settleMs,
       detail: config.notify.detail,
       includeSessionTitle: config.privacy.includeSessionTitle,
@@ -341,6 +351,7 @@ function health(config: EffectiveConfig, deps: RoutesDeps): unknown {
     transport: config.transport,
     pending: deps.engine.pendingCount,
     presence: mapPresence(deps.presence.counts()),
+    layers: deps.layers(),
     projection: deps.projectionStatus(),
     lastPush: deps.health.lastPush ?? null,
   }
@@ -410,7 +421,7 @@ export function registerRoutes(context: RouteContext, deps: RoutesDeps): () => v
   }, 'anonymous')
 
   register('GET', '/mobile/config', (req, res) => {
-    sendJson(res, 200, clientConfig(deps.config))
+    sendJson(res, 200, clientConfig(deps.config, deps.layers()))
   })
 
   register('POST', '/mobile/presence', async (req, res) => {
@@ -498,7 +509,7 @@ export function registerRoutes(context: RouteContext, deps: RoutesDeps): () => v
   })
 
   register('GET', '/mobile/settings', async (req, res) => {
-    const view = await deps.settings.read()
+    const view = { ...(await deps.settings.read()), layers: deps.layers() }
     sendJson(res, 200, view)
   })
 

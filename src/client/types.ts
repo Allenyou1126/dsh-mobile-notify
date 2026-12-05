@@ -117,6 +117,15 @@ export interface ClientConfig {
   webNotification: boolean
   inPageCountsAsDelivered: boolean
   turnDone: boolean
+  /** The events row is active; auto reminders and the turn toggle depend on it. */
+  eventsLayer: boolean
+  /** The tool row is active; model notices published by the projection depend on it. */
+  toolLayer: boolean
+  events: {
+    approval: boolean
+    question: boolean
+    planReview: boolean
+  }
   settleMs: number
   detail: DetailLevel
   includeSessionTitle: boolean
@@ -129,6 +138,13 @@ export const DEFAULT_CLIENT_CONFIG: ClientConfig = {
   webNotification: true,
   inPageCountsAsDelivered: true,
   turnDone: false,
+  eventsLayer: true,
+  toolLayer: true,
+  events: {
+    approval: true,
+    question: true,
+    planReview: true,
+  },
   settleMs: 500,
   detail: 'summary',
   includeSessionTitle: true,

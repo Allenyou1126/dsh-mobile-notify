@@ -54,8 +54,10 @@ export function SessionTurnToggle({
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const target = sessionId === undefined || sessionId === '' ? currentSessionId?.() : sessionId
   if (target === undefined || target === '') return null
+  const config = getConfig()
+  if (!config.eventsLayer) return null
   const override = noticeState(snapshot, target)?.turnDone
-  const enabled = typeof override === 'boolean' ? override : getConfig().turnDone
+  const enabled = typeof override === 'boolean' ? override : config.turnDone
   return (
     <button
       type="button"

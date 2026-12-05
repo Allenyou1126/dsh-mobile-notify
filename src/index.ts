@@ -9,12 +9,11 @@ import { createMobileNotifyService, MOBILE_NOTIFY_SERVICE } from './host/service
 import { SettingsService, configEditorOf } from './host/settings.ts'
 import { registerRoutes, type RouteWebServer } from './host/routes.ts'
 import { ServerChanTransport } from './host/serverchan3.ts'
-import { registerNotifyTool } from './host/tool.ts'
 import { createSessionState, type SessionAppendLike } from './host/session-state.ts'
 import type { LastPush, Logger } from './host/types.ts'
 
 export const name = 'dsh-mobile-notify'
-export const inject = ['webServer', 'sessions', 'sessionProjections', 'tools']
+export const inject = ['webServer', 'sessions', 'sessionProjections']
 
 export { Config }
 
@@ -82,14 +81,6 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
     sessionState,
     hasService: name => ctx.get(name) !== undefined,
   }))
-
-  registerNotifyTool(ctx, {
-    config,
-    engine,
-    sessionState,
-    logger: ctx.logger,
-    clock,
-  })
 
   ctx.effect(
     () => registerRoutes(

@@ -1,34 +1,21 @@
-/** Model-facing `mobile_notify` tool: queue a notice through the same web-first flow as events. */
+/** Model-facing `mobile_notify` tool: queue a notice through the core web-first flow. */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import type { EffectiveConfig } from '../config.ts'
 import { cleanMultiline, cleanText } from '../shared/text.ts'
-import type { Clock } from './clock.ts'
-import type { DecisionEngine } from './decision.ts'
-import type { SessionAppendLike, SessionState } from './session-state.ts'
-import type { Logger, NormalizedEvent } from './types.ts'
+import type { MobileNotifyService } from './service.ts'
+import type { SessionAppendLike } from './session-state.ts'
 
 const TITLE_MAX = 60
 const BODY_MAX = 1000
 const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u
 
-/** The subset of `ctx.tools` this plugin needs, kept structural for Host tests. */
+/** The subset of `ctx.tools` this row needs, kept structural for Host tests. */
 export interface ToolsServiceLike {
   register: (definition: ToolDefinition) => () => void
 }
 
 export interface NotifyToolDeps {
-  readonly config: EffectiveConfig
-  readonly engine: DecisionEngine
-  readonly sessionState: SessionState
-  readonly logger: Logger
-  readonly clock: Clock
-}
-
-function toolsOf(ctx: { get: (name: string) => unknown }): ToolsServiceLike | undefined {
-  const candidate = ctx.get('tools')
-  if (typeof candidate !== 'object' || candidate === null) return undefined
-  if (typeof (candidate as { register?: unknown }).register !== 'function') return undefined
-  return candidate as unknown as ToolsServiceLike
+  /** Resolved per execution so a core restart cannot leave a retired service behind. */
+  readonly notify: () => MobileNotifyService | undefined
 }
 
 function requireTitle(value: unknown): string {
@@ -62,7 +49,7 @@ function callingSession(agent: unknown): SessionAppendLike | undefined {
   return candidate as unknown as SessionAppendLike
 }
 
-/** Build one model notification event; shared with tests. */
+/** Build one model notification definition; shared with tests. */
 export function createNotifyToolDefinition(deps: NotifyToolDeps): ToolDefinition {
   return defineTool({
     name: 'mobile_notify',
@@ -105,59 +92,18 @@ export function createNotifyToolDefinition(deps: NotifyToolDeps): ToolDefinition
       const title = requireTitle(args.title)
       const body = optionalBody(args.body)
       const session = callingSession(exec.agent)
-      const createdAt = deps.clock.now()
-      const key = `notice-${createdAt}-${Math.random().toString(36).slice(2, 10)}`
-      const event: NormalizedEvent = {
-        eventId: key,
-        kind: 'notice',
-        sessionId: session?.id ?? '',
-        callId: key,
-        sessionTitle: '',
-        noticeTitle: title,
-        ...(body === undefined ? {} : { noticeBody: body }),
-        createdAt,
-        oneShot: true,
+      const notify = deps.notify()
+      if (notify === undefined) {
+        throw new Error('mobile_notify is unavailable: the notification capability layer is disabled')
       }
-      if (!deps.engine.begin(event)) {
-        throw new Error('mobile_notify could not start: notification tool is disabled or already pending')
-      }
-      try {
-        if (session !== undefined) {
-          deps.sessionState.appendNotice(session, {
-            key,
-            title,
-            ...(body === undefined ? {} : { body }),
-            createdAt,
-          })
-        }
-      } catch (error) {
-        deps.engine.resolve(event)
-        throw error
+      if (!notify.queueNotice({
+        title,
+        ...(body === undefined ? {} : { body }),
+        ...(session === undefined ? {} : { session }),
+      })) {
+        throw new Error('mobile_notify could not start: a notification is already pending')
       }
       return { ok: true, queued: true }
     },
   })
-}
-
-/**
- * Register the tool when enabled. A missing tools service is non-fatal: the
- * approval/question notification paths must keep working in a Host without it.
- */
-export function registerNotifyTool(
-  ctx: { get: (name: string) => unknown },
-  deps: NotifyToolDeps,
-): (() => void) | undefined {
-  if (!deps.config.notify.modelTool) return undefined
-  const tools = toolsOf(ctx)
-  if (tools === undefined) {
-    deps.logger.warn('dsh-mobile-notify: tools service missing; mobile_notify was not registered')
-    return undefined
-  }
-  try {
-    return tools.register(createNotifyToolDefinition(deps))
-  } catch (error) {
-    // A name collision or invalid registration must not disable approvals/questions.
-    deps.logger.warn('dsh-mobile-notify: mobile_notify registration failed', error)
-    return undefined
-  }
 }

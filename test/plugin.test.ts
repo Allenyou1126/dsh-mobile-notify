@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { apply, type HostContext } from '../src/index.ts'
+import { apply, inject, type HostContext } from '../src/index.ts'
 import { quietLogger } from './helpers.ts'
 
 interface Route {
@@ -105,10 +105,11 @@ function makeContext(): FakeContext {
   return { ctx: ctx as unknown as HostContext, routes, listeners, tools, services, cleanups }
 }
 
-test('apply registers routes, provides the capability service, and keeps the tool', () => {
+test('apply registers routes and provides the capability service without events or tools', () => {
   const fake = makeContext()
   apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
   assert.ok(fake.services.has('mobileNotify'))
+  assert.deepEqual(inject, ['webServer', 'sessions', 'sessionProjections'])
   assert.deepEqual([...fake.routes.keys()].sort(), [
     '/mobile/ack',
     '/mobile/bootstrap',
@@ -125,7 +126,7 @@ test('apply registers routes, provides the capability service, and keeps the too
     assert.equal(route.auth, 'required')
   }
   assert.deepEqual([...fake.listeners.keys()], [])
-  assert.deepEqual(fake.tools.map(tool => tool.name), ['mobile_notify'])
+  assert.deepEqual(fake.tools, [])
   for (const cleanup of fake.cleanups.reverse()) cleanup()
 })
 

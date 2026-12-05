@@ -67,7 +67,7 @@
 ```json
 {
   "name": "dsh-mobile-notify",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -352,6 +352,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 
 - DSH 升级：先改 `engines.dsh` 并跑 `pnpm check` + 手工验收；Client API 变化可能导致只读字段/插槽失效。0.2.3 起 `uiSession.sessionStatus` 改由独立 Client 包提供，已加入 `dsh.client.inject` 与模块 inject。
 - 插件 0.4.0 升级：bundle patch 新增 events/tool 两行；原 core 行与配置保留。`notify.modelTool` 被忽略，下一次保存移除；用 tool 行开关控制模型工具。
+- 插件 0.4.1 修复：DSH 0.2.3-alpha.4 把 `appendPluginRecord` 从 `dsh-session` 移到 `dsh-session-store`；`src/host/session-record.ts` 在运行时按 `dsh-session-store` → `dsh-session` 顺序解析，保持 alpha.2/alpha.4 双兼容，避免 Host 入口 import 失败导致 core 行 inactive。
 - 插件回滚：停用本插件、重新启用 `dsh-web-ui-notify`（或什么都不用）；本插件不持久化数据，无需迁移。
 - 配置泄漏/换 SendKey：只改 Host 配置并重启；已发出的历史推送无法撤回。
 

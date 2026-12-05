@@ -1,6 +1,6 @@
 # 架构、协议与状态机
 
-> 状态：0.4.0 三层拆分已实现（2026-12-05）：core 包根行提供 `mobileNotify` 服务，events/tool 为同包子路径行；配置仍集中 core，`notify.modelTool` 已移除。真实 profile 三行开关待人工验证。
+> 状态：0.4.1 三层拆分与 DSH 0.2.3-alpha.4 兼容修复已实现（2026-12-06）：core 包根行提供 `mobileNotify` 服务，events/tool 为同包子路径行；`appendPluginRecord` 在运行时按 `dsh-session-store` → `dsh-session` 解析，避免 Host 入口 inactive；配置仍集中 core，`notify.modelTool` 已移除。真实 profile 配置卡显示待重启确认。
 > 接口基线：[plugin-contract.md](../../../dsh-android-shell/.agents/specs/plugin-contract.md) v1；产品取舍：[DECISION.md](../../../DECISION.md)；目标 DSH `0.2.3-alpha.2`。
 > 本文里的“契约”指 Shell ↔ 本插件的 v1 契约；本文新增的兼容性扩展集中在 §11。
 
@@ -155,6 +155,12 @@ resolved（next 返回/抛错/abort）：
 - `baseKey = sessionId + ':turn'`；同一会话在用户读掉（`completionUnread` 变 false）之前最多一条。
 - 不推送子代理：用会话元数据里的 `origin`/父会话信息判断。取不到可靠判定时，turn-done **保守不推**（审批/提问不受影响）；默认配置本来关闭，漏推只影响“完成提醒”，不影响可回答性。
 - turn 记录的 ack 由 Client 观察 `sessionStatus.completionUnread` 变化上报 `kind=turn`；Host 只需在窗口内等 delivered。若 Client 未实现，回退为“无 web 就推、有 web 超时推”；不会阻塞审批链。
+
+### 3.5 Session 插件记录兼容（0.4.1）
+
+- DSH 0.2.3-alpha.4 把 `appendPluginRecord` 从 `@deepseek-ai/dsh-session` 移到 `@deepseek-ai/dsh-session-store`；静态 import 旧包会在模块实例化阶段失败，导致 core 行 inactive、Client 不加载、配置卡不显示。
+- `src/host/session-record.ts` 用运行时动态 import 解析：先 `@deepseek-ai/dsh-session-store`，失败再 `@deepseek-ai/dsh-session`；成功返回 `appendPluginRecord`，两者都没有时返回一个调用即抛错的占位函数。
+- 该模块使用 top-level await；esbuild ESM 产物保留动态 import，因此 alpha.2/alpha.4 都能加载。配置卡/Client 依赖 core 行激活，这一修复是 0.4.1 恢复配置卡的关键。
 
 ## 4. Pending store
 
@@ -425,7 +431,7 @@ t0+?      手机回到前台（grace 内，且 inPage=true）→ 取消未发推
   {
     "ok": true,
     "contract": 1,
-    "version": "0.4.0",
+    "version": "0.4.1",
     "transport": "dryRun",
     "pending": 1,
     "presence": { "web": 1, "androidShell": 0 },
@@ -949,6 +955,7 @@ interface DshMobileBridge {
 | events 行过滤/turnDone/卸载取消 | events 单测 + fake core |
 | tool 行注册/参数校验/卸载取消 | tool 单测 + fake core/tools |
 | Client 层状态解析/`pendingKindAllowed` | 纯函数单测 |
+| Session 插件记录包布局 | `test/compatibility.test.ts` + DSH alpha.4 环境 import 冒烟 |
 | 三行 patch/exports/构建入口 | package 测试 + 构建冒烟 |
 | Server酱³ payload/detail/编码/重试 | 注入 fetch 的单测 + snapshot |
 | TAG 构建/覆盖/顺序/去重/空列表/字符与数量上限 | 纯函数单测 + 配置校验单测 |

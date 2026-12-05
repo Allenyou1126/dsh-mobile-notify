@@ -63,7 +63,7 @@ DSH Web 通知 bundle（Host + Client 双面），同一个 package 拆成三行
 ## 状态
 
 - 2026-11-21：M1/M2/M2.5 已实现并安装到目标 profile；`mobile_notify` Web-first 与按对话 turnDone 已实现，尚未安装到目标 profile；95 项单测与构建通过。配置卡位于 **Plugins → 移动通知 → Configuration**，普通配置经 `configEditor`、SendKey 经 `credentials` 保存；隔离 profile 中已验证图形保存、写入/清除 SendKey 且响应不含 key。
-- 2026-12-05：0.4.0 完成三层拆分：core 提供 `mobileNotify` 服务，events/tool 为同包子路径行；配置仍集中 core，移除 `notify.modelTool`（由 tool 行开关取代）；Client 增加层门控与 `/mobile/config` 层状态。119 项单测与构建通过；真实 profile 三行开关尚未人工验证。
+- 2026-12-06：0.4.1 修复 DSH 0.2.3-alpha.4 兼容：`appendPluginRecord` 从 `dsh-session` 移到 `dsh-session-store`，Host 入口改为运行时解析两种包布局，避免 core 行 inactive 导致配置卡/Client 不加载。0.4.0 的三层拆分保留；120 项单测与构建通过；真实 profile 配置卡显示仍待用户重启后确认。
 - 已从目标 profile 移除 `dsh-web-ui-notify`；主实例已重启，配置卡与浮动提醒卡可用。
 - 本目录的“验收”仍是目标，不是已通过的结果；M3 真机（Server酱³/MiPush/`scopen`）按 [goals.md](goals.md) §7 逐条验证。
 - 不要把“代码能构建”当成功能完成；Server酱³/MiPush/`scopen` 必须真机验证。

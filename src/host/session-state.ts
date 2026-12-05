@@ -1,5 +1,5 @@
 /** Durable per-session model-notice and turn-done state, exposed through a Session projection. */
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, type AppendRecord } from './session-record.ts'
 import type { Logger } from './types.ts'
 
 export const MOBILE_NOTIFY_PROJECTION = 'mobileNotify'
@@ -32,10 +32,9 @@ export interface SessionAppendLike {
   readonly id: string
 }
 
-/** Append one ignorable plugin record; injectable for tests. */
-export type AppendRecord = (session: unknown, type: string, data: unknown) => unknown
+export type { AppendRecord } from './session-record.ts'
 
-const defaultAppendRecord = appendPluginRecord as unknown as AppendRecord
+const defaultAppendRecord: AppendRecord = appendPluginRecord
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

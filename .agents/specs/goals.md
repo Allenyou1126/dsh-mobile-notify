@@ -234,7 +234,7 @@ dsh-mobile-notify/
 
 **总预算**：本仓库约 2 周（不含 Shell 仓库的 M3 工作），与 DECISION“总计 2–3 周”一致。不要为了提前演示跳过 M1 的决策状态机测试；它是唯一容易悄悄错的逻辑。
 
-**实现状态（2026-12-05）**：M1/M2/M2.5 代码与历史安装已落地；0.4.0 将 Host 拆成 core/events/tool 三行，core 提供 `mobileNotify` 服务，events/tool 为同包子路径行；Client 增加层门控、配置卡层状态与 60s/focus 刷新；移除 `notify.modelTool`。测试数与构建结果以最终 `npm run check` 为准；真实 profile 的三行启停尚未人工验证。目标 profile 历史上已移除 `dsh-web-ui-notify`；M3 真机验证、M4 连续使用仍未执行。
+**实现状态（2026-12-06）**：M1/M2/M2.5 代码与历史安装已落地；0.4.0 将 Host 拆成 core/events/tool 三行，core 提供 `mobileNotify` 服务；0.4.1 修复 DSH 0.2.3-alpha.4 的 `appendPluginRecord` 包迁移（`dsh-session-store`），Host 入口运行时兼容两种布局，避免 core 行 inactive 导致配置卡不显示。120 项单测与构建通过；真实 profile 三行启停/配置卡显示待重启确认。目标 profile 历史上已移除 `dsh-web-ui-notify`；M3 真机验证、M4 连续使用仍未执行。
 
 ## 7. 验收清单
 

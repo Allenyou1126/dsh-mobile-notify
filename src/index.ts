@@ -92,7 +92,7 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
         engine,
         logger: ctx.logger,
         clock,
-        version: '0.4.0',
+        version: '0.4.1',
         health,
         settings,
         sendTest: signal => transport.sendTest(signal),

@@ -76,6 +76,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 
 - `/mobile/health`：查看 transport、pending/presence 计数、最近推送结果（需 DSH 登录）。
 - 配置卡“发送测试推送”：验证 Server酱³ 链路与 TAG；dryRun 时只记录不发送。
+- 配置卡不显示：先确认 `dsh-mobile-notify` core 行处于 active。0.4.0 在 DSH 0.2.3-alpha.4 上因 `appendPluginRecord` 从 `dsh-session` 移到 `dsh-session-store` 导致 core 行 import 失败；0.4.1 已改为运行时兼容两种包布局。升级到 0.4.1 并重启 DSH 后仍然不显示时，检查 Plugin Manager 的 row diagnostic。
 - 开了 `turnDone` 仍收到 Server酱³：确认浏览器通知权限为 `granted`；未授权时按规则不 ack，Host 会回退。可在配置卡点“请求通知权限”，保存 turnDone 时也会请求。
 - 浮动提醒卡不出现：检查 `shell.overlay` 是否可用，或 `notify.inPage=false`。
 - 事件触发行显示 pending：确认 `dsh-mobile-notify` core 行已启用且 `sessions` 服务可用；工具行还要求 `tools` 服务。

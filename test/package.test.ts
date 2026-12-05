@@ -22,7 +22,7 @@ test('the bundle exports the core, events, tool, and client entry points', () =>
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.ok(pkg.files.includes('lib'))
-  assert.equal(pkg.version, '0.4.0')
+  assert.equal(pkg.version, '0.4.1')
 })
 
 test('the bundle patch declares the three independently switchable rows', () => {

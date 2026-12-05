@@ -210,4 +210,4 @@ npm test
 
 ## 状态
 
-`0.4.0`，M1 Host + M2 Client + M2.5 安装/图形配置 + `mobile_notify` Web-first 主动推送 + 按对话 turnDone 开关已实现，并拆成通知能力/事件触发/模型工具三行独立启停；118 项单元测试和构建通过。真机与 HyperOS 的 Server酱³、MiPush、`scopen` 拉起仍需实机验证。
+`0.4.0`，M1 Host + M2 Client + M2.5 安装/图形配置 + `mobile_notify` Web-first 主动推送 + 按对话 turnDone 开关已实现，并拆成通知能力/事件触发/模型工具三行独立启停；119 项单元测试和构建通过。真机与 HyperOS 的 Server酱³、MiPush、`scopen` 拉起仍需实机验证。

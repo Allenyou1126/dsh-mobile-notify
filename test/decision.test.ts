@@ -279,12 +279,3 @@ test('cancelWhere cancels matching records and ends notices', async () => {
   assert.equal(transport.sent.length, 0)
   engine.dispose()
 })
-
-test('disabled event kinds are ignored', async () => {
-  const { clock, engine, transport } = harness({ approval: false })
-  engine.begin(makeEvent())
-  clock.advance(1500)
-  await flush()
-  assert.equal(transport.sent.length, 0)
-  engine.dispose()
-})

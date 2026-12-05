@@ -3,7 +3,7 @@ import { Config, resolveConfig, type Config as PluginConfig } from './config.ts'
 import { systemClock } from './host/clock.ts'
 import { credentialsOf, readSendkey } from './host/credentials.ts'
 import { DecisionEngine } from './host/decision.ts'
-import { registerEventObservers, type EventContext } from './host/events.ts'
+import type { EventContext } from './host/events.ts'
 import { PresenceStore } from './host/presence.ts'
 import { createMobileNotifyService, MOBILE_NOTIFY_SERVICE } from './host/service.ts'
 import { SettingsService, configEditorOf } from './host/settings.ts'
@@ -82,10 +82,6 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
     sessionState,
     hasService: name => ctx.get(name) !== undefined,
   }))
-
-  registerEventObservers(ctx, engine, {
-    turnDone: session => sessionState.turnDoneFor(session) ?? config.notify.turnDone,
-  })
 
   registerNotifyTool(ctx, {
     config,

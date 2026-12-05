@@ -105,7 +105,7 @@ function makeContext(): FakeContext {
   return { ctx: ctx as unknown as HostContext, routes, listeners, tools, services, cleanups }
 }
 
-test('apply registers routes, event observers, and the mobile_notify tool', () => {
+test('apply registers routes, provides the capability service, and keeps the tool', () => {
   const fake = makeContext()
   apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
   assert.ok(fake.services.has('mobileNotify'))
@@ -124,11 +124,7 @@ test('apply registers routes, event observers, and the mobile_notify tool', () =
     if (path === '/mobile/bootstrap') continue
     assert.equal(route.auth, 'required')
   }
-  assert.deepEqual([...fake.listeners.keys()].sort(), [
-    'approval/request',
-    'session/event',
-    'user-questions/request',
-  ])
+  assert.deepEqual([...fake.listeners.keys()], [])
   assert.deepEqual(fake.tools.map(tool => tool.name), ['mobile_notify'])
   for (const cleanup of fake.cleanups.reverse()) cleanup()
 })

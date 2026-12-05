@@ -1,5 +1,4 @@
 /** Host event observers: approval, user questions, and optional turn completion. */
-import type { DecisionEngine } from './decision.ts'
 import { cleanText, shortId } from '../shared/text.ts'
 import type { Logger, NormalizedEvent } from './types.ts'
 
@@ -63,6 +62,19 @@ export interface EventContext {
   }
   get: (name: string) => unknown
   logger: Logger
+}
+
+/** The events row calls the core capability through this narrow seam. */
+export interface EventSink {
+  begin: (event: NormalizedEvent) => boolean
+  resolve: (event: NormalizedEvent) => void
+}
+
+export interface ObserverOptions {
+  /** Per-kind policy owned by the events layer. */
+  enabled: (kind: NormalizedEvent['kind']) => boolean
+  /** Session override followed by the global turn-done default. */
+  turnDone: (session: unknown) => boolean
 }
 
 function isTitleService(value: unknown): value is TitleServiceLike {
@@ -148,15 +160,15 @@ function turnEvent(ctx: EventContext, session: SessionLike, event: TurnEndEvent)
  */
 export function registerEventObservers(
   ctx: EventContext,
-  engine: DecisionEngine,
-  options: { turnDone: (session: SessionLike) => boolean },
+  sink: EventSink,
+  options: ObserverOptions,
 ): void {
   ctx.on('approval/request', async (req, next) => {
     let event: NormalizedEvent | undefined
     let accepted = false
     try {
       event = approvalEvent(ctx, req)
-      if (event !== undefined) accepted = engine.begin(event)
+      if (event !== undefined && options.enabled(event.kind)) accepted = sink.begin(event)
     } catch (error) {
       ctx.logger.warn('dsh-mobile-notify: approval observer failed', error)
     }
@@ -165,7 +177,7 @@ export function registerEventObservers(
     } finally {
       if (event !== undefined && accepted) {
         try {
-          engine.resolve(event)
+          sink.resolve(event)
         } catch (error) {
           ctx.logger.warn('dsh-mobile-notify: approval resolve failed', error)
         }
@@ -178,7 +190,7 @@ export function registerEventObservers(
     let accepted = false
     try {
       event = questionEvent(ctx, req)
-      if (event !== undefined) accepted = engine.begin(event)
+      if (event !== undefined && options.enabled(event.kind)) accepted = sink.begin(event)
     } catch (error) {
       ctx.logger.warn('dsh-mobile-notify: question observer failed', error)
     }
@@ -187,7 +199,7 @@ export function registerEventObservers(
     } finally {
       if (event !== undefined && accepted) {
         try {
-          engine.resolve(event)
+          sink.resolve(event)
         } catch (error) {
           ctx.logger.warn('dsh-mobile-notify: question resolve failed', error)
         }
@@ -210,7 +222,7 @@ export function registerEventObservers(
       if (normalized !== undefined) {
         // A turn event has no waterfall result; the engine removes it after
         // the push decision because it is marked oneShot.
-        engine.begin({ ...normalized, oneShot: true })
+        sink.begin({ ...normalized, oneShot: true })
       }
     } catch (error) {
       ctx.logger.warn('dsh-mobile-notify: turn observer failed', error)

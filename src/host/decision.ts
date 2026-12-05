@@ -52,17 +52,6 @@ function keyForAck(ack: AckInput): string {
   return `${ack.sessionId}:${ack.kind}${ack.callId === undefined ? '' : `:${ack.callId}`}`
 }
 
-function isEnabled(config: EffectiveConfig, kind: NormalizedEvent['kind']): boolean {
-  switch (kind) {
-    case 'approval': return config.notify.approval
-    case 'question': return config.notify.question
-    case 'plan-review': return config.notify.planReview
-    case 'turn': return config.notify.turnDone
-    case 'notice': return config.notify.modelTool
-    case 'test': return false
-  }
-}
-
 export class DecisionEngine {
   private readonly records = new Map<string, PendingRecord>()
   private readonly deps: DecisionDeps
@@ -83,7 +72,6 @@ export class DecisionEngine {
    * disabled or is a duplicate of an active record.
    */
   public begin(event: NormalizedEvent): boolean {
-    if (!isEnabled(this.deps.config, event.kind)) return false
     const baseKey = baseKeyFor(event)
     if (this.records.has(baseKey)) {
       this.deps.logger.debug(`dsh-mobile-notify: duplicate event ${baseKey}`)

@@ -2,6 +2,7 @@
 
 审批、提问、（可选）turn-done 和模型主动推送的 Web 优先通知插件。
 
+- **三层独立启停**：同一 bundle 下有通知能力（`dsh-mobile-notify`）、事件触发（`dsh-mobile-notify-events`）、模型工具（`dsh-mobile-notify-tool`）三行。events/tool 依赖 core；关闭任一事件/工具行不影响其他层。
 - **Web 优先**：页面可见且聚焦时在右下角弹出浮动提醒卡；如果当前正在查看的就是触发事件的那个 Session，不弹卡（会话内已显示 pending），按已提醒处理。页面隐藏/未聚焦时使用浏览器系统通知。
 - **手机回退**：只有 Web 未成功提醒、且 Android Shell 不在前台时，才通过 Server酱³ App 推送。
 - **深链**：Server酱³ 消息里的 `scopen://top.allenyou.dsh?...` 可由 Android 薄壳拉起并回到对应会话。
@@ -21,13 +22,14 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 必须做：
 
 1. 打开 **Plugins → 移动通知 → Configuration**。bundle 自带 `publicBase: https://dsh.allenyou.top/` 默认值；如部署地址不同，在配置卡里改“DSH 外部地址”。
-2. 首次联调保持 `dryRun`；确认 presence/ack/浮动提醒卡正常，再在配置卡里切 `Server酱³`。
-3. 在配置卡填写 App 版 `sctp...` SendKey。它写入 DSH `credentials`，不会出现在 profile 配置或客户端响应中；可随时清除。
-4. 确认手机 App 通知权限、MiPush 和 `scopen` 关联启动已放行。
-5. 旧通知插件应已移除（本次安装已执行）；不要与 `dsh-web-ui-notify` 同时启用。
-6. 需要模型主动推送时，确认配置卡“提醒行为 → 允许模型主动推送（mobile_notify）”开启；`dryRun` 下会让模型调用一次即可验证。
+2. 确认 **Plugins → 移动通知** 出现三行：core、events、tool；默认启用。通知能力行必须启用，事件/工具行才会激活。
+3. 首次联调保持 `dryRun`；确认 presence/ack/浮动提醒卡正常，再在配置卡里切 `Server酱³`。
+4. 在配置卡填写 App 版 `sctp...` SendKey。它写入 DSH `credentials`，不会出现在 profile 配置或客户端响应中；可随时清除。
+5. 确认手机 App 通知权限、MiPush 和 `scopen` 关联启动已放行。
+6. 旧通知插件应已移除（本次安装已执行）；不要与 `dsh-web-ui-notify` 同时启用。
+7. 需要模型主动推送时，确认 `dsh-mobile-notify-tool` 行启用；`dryRun` 下会让模型调用一次即可验证。配置卡不再有 `notify.modelTool` 开关。
 
-配置卡保存普通字段后 DSH 会重启本插件；“保存请求已发出，正在确认…”期间不要重复提交。完整字段和 TAG 规则见仓库 `.agents/specs/architecture.md` §8.3 / §9 / §10；本文件不重复维护。
+配置卡保存普通字段后 DSH 会重启通知能力行；“保存请求已发出，正在确认…”期间不要重复提交。完整字段和 TAG 规则见仓库 `.agents/specs/architecture.md` §8.3 / §9 / §10；本文件不重复维护。
 
 ## 模型主动推送
 
@@ -38,7 +40,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 - 遵循去抖、等待 ack、presence、`inPageCountsAsDelivered`、浏览器通知开关和推送限流。
 - 默认 TAG 为 `dsh|dsh-notice`，可在“逐项覆盖事件 Tag”中改 `notice`。
 - 当前会话有效时附 `scopen://...&kind=notice`；否则使用配置的网页地址。
-- 在 **Configuration → 提醒行为** 关闭“允许模型主动推送”后，模型不再看到该工具。
+- 在 **Plugins → 移动通知** 中关闭 `dsh-mobile-notify-tool` 行后，模型不再看到该工具；事件触发行不受影响。
 
 该工具用于“跑完通知我”这类明确请求；不要用它复述普通回复或替代审批/提问提醒。
 
@@ -48,7 +50,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 
 - 点击切换开/关；未设置过的对话跟随全局 `notify.turnDone`。
 - 开关写入该 Session 的插件记录，重启/重开对话后仍保留。
-- 不影响审批/提问、`mobile_notify`，也不影响其他对话。
+- 不影响审批/提问、`mobile_notify`，也不影响其他对话；关闭事件触发行时按钮隐藏。
 
 ## TAG 用法
 
@@ -67,6 +69,8 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 - 不提供通知内批准/拒绝；必须打开会话。
 - 当前实现默认不做 FCM/Mi Push SDK、轮询、SSE/FGS；本仓库不包含 Android Shell。
 - `turnDone` 默认关闭；它没有 Client pendingInteraction，Client 通过 Session 的 `running: true → false` 观察完成并发送浏览器 Web Notification。只有浏览器确认显示（onshow）才 ack delivered=true 并抑制 Server酱³；未授权/构造失败/onerror 时不 ack，Host 才回退。turnDone 不生成浮动卡。
+- 关闭事件触发行后，审批/提问/turn 不再触发；关闭工具行后，未完成的 notice 被取消并清除 Session projection。
+- Client 的层状态在 focus/visibility 恢复时刷新，最长约 60 秒；Host 侧行开关立即生效。
 
 ## 排障
 
@@ -74,5 +78,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 - 配置卡“发送测试推送”：验证 Server酱³ 链路与 TAG；dryRun 时只记录不发送。
 - 开了 `turnDone` 仍收到 Server酱³：确认浏览器通知权限为 `granted`；未授权时按规则不 ack，Host 会回退。可在配置卡点“请求通知权限”，保存 turnDone 时也会请求。
 - 浮动提醒卡不出现：检查 `shell.overlay` 是否可用，或 `notify.inPage=false`。
+- 事件触发行显示 pending：确认 `dsh-mobile-notify` core 行已启用且 `sessions` 服务可用；工具行还要求 `tools` 服务。
+- 关闭事件触发行后仍看到浮动卡：等待一次 focus/60 秒刷新或刷新页面；Host 侧已停止推送。
 - 手机收不到：先测 App 通知权限/MiPush；再测 `scopen` 拉起；最后看 Host 日志中的 `upstream_failed` / `rate_limited`。
 - `/mobile/bootstrap` 必须经 oauth2-proxy，DSH 只绑 loopback；不要直接公网暴露。

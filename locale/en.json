@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Mobile notifications",
-    "description": "Web-first notifications for approvals/questions, Server酱³ fallback, scopen deep links, and the model-facing mobile_notify tool.",
+    "description": "Web-first notifications for approvals/questions, Server酱³ fallback, scopen deep links, and the model-facing mobile_notify tool, split into independently switchable capability, event-trigger, and model-tool layers.",
     "detail": "docs/DETAIL.md"
   }
 }

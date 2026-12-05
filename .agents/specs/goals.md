@@ -100,7 +100,7 @@ Shell 只负责 WebView、登录、scopen extras 和 JS 桥（另一个仓库）
 
 ### G7 安装、替换与不重复打扰
 
-- 交付可被 `dsh plugin`/Plugin Manager 安装的 bundle：`package.json` 声明 `dsh.bundle` + `dsh.client`，`cordis.patch.yml` 插入一行。
+- 交付可被 `dsh plugin`/Plugin Manager 安装的 bundle：`package.json` 声明 `dsh.bundle` + `dsh.client`，`cordis.patch.yml` 插入三行（core/events/tool）。
 - 安装到目标 profile 后，必须**停用/移除 `dsh-web-ui-notify`**，避免两套通知同时响。
 - 本仓库不复用旧插件作为基座；如复用其 `notify.ts`/配置 UI 代码，保留 BSD-3-Clause 版权声明并记录来源。
 - 提供 `dryRun` 测试推送和配置卡“发送测试推送”；不要求先有真实审批才能验证链路。
@@ -114,20 +114,31 @@ Shell 只负责 WebView、登录、scopen extras 和 JS 桥（另一个仓库）
 
 ### G9 模型主动推送工具
 
-- 提供 `mobile_notify` 工具，让模型在用户明确要求时推送一条自定义标题/正文通知。
+- 由独立 tool 行（`dsh-mobile-notify-tool`）提供 `mobile_notify` 工具，让模型在用户明确要求时推送一条自定义标题/正文通知。
 - 参数 `title`（必填，≤60）与 `body`（可选，≤1000，保留换行）；清洗控制字符、转义 Markdown，不读审批/会话正文。
 - **与审批/提问相同的流程**：进入 `DecisionEngine` 的 debounce/presence/ack/web-first 流程，先页面内提醒/Web Notification，Web 未送达才回退 Server酱³；受 `detail`/`privacy`、`pushPerMinute`、超时/重试和 SendKey 约束。
 - 通过 `mobileNotify` Session projection 把通知广播给页面；Client 用合成 pending interaction 显示同一个浮动卡并 ack `kind=notice`；结束后清理 projection。
 - 工具返回 `{ ok: true, queued: true }`；默认 TAG `dsh-notice`；当前会话有效时附 `kind=notice` 的 `scopen` 深链，否则用 `fallbackUrl`。
-- `notify.modelTool=false` 时不注册；注册/入队失败只影响工具，不影响审批/提问通知。
-- 配置卡提供开关；README/DETAIL 说明适用场景、长度限制和隐私边界。
+- 关闭 tool 行时不注册；注册/入队失败只影响工具，不影响审批/提问通知。
+- 关闭 tool 行时取消尚未完成的 notice 并清除 projection；events 行不受影响。
+- README/DETAIL 说明适用场景、长度限制和隐私边界；`notify.modelTool` 已移除，由行开关取代。
 
 ### G10 按对话 turnDone
 
 - 对话标题栏提供 🔔 按钮，单独开启/关闭该对话的 turn-done 通知。
 - 设置写入 `plugin:dsh-mobile-notify/turn-done` Session 插件记录，经 projection 持久化/恢复；未设置的对话跟随全局 `notify.turnDone`。
-- Host `registerEventObservers` 用 `turnDoneFor(session) ?? config.notify.turnDone` 判定；不影响其他对话、审批/提问或 `mobile_notify`。
+- events 行用 `turnDoneFor(session) ?? config.notify.turnDone` 判定；不影响其他对话、审批/提问或 `mobile_notify`。
 - 新增 `PUT /mobile/session-settings`（Session 不存在 404，设置限流）。
+
+### G11 三层独立启停
+
+- 同一 bundle 拆成 core/events/tool 三行；Plugins 页可独立启停。
+- core 为包根行，提供 `mobileNotify` 服务；events/tool 为子路径行，静态 `inject: ['mobileNotify']` 等待 core。
+- core 关闭时 events/tool 保持 pending 且不报错；Client bundle 不加载。
+- events 关闭时不影响 tool；tool 关闭时不影响 events。
+- core `layers()` 通过 `mobileNotifyEvents`/`mobileNotifyTool` 标记服务报告层状态，供 `/mobile/config`、health、settings 与 Client 门控使用。
+- 层卸载时取消本层未发推送：events 取消 approval/question/plan-review/turn，tool 取消 notice。
+- Client 在 focus/visibility 与每 60 秒刷新配置；关闭 events 后停止自动页内/系统提醒与 turn 按钮，关闭 tool 后停止 notice 展示。
 
 ## 3. 非目标
 
@@ -158,10 +169,12 @@ Shell 只负责 WebView、登录、scopen extras 和 JS 桥（另一个仓库）
 dsh-mobile-notify/
   .agents/specs/          # 本目录（Agent 文档；唯一规格来源）
   src/
-    index.ts              # Host 入口（apply/Config）
+    index.ts              # core Host 入口（apply/Config/provide mobileNotify）
+    events-plugin.ts      # events 行入口
+    tool-plugin.ts        # tool 行入口
     config.ts             # 配置 schema 与派生
     contract.ts           # 协议常量/类型/校验（Host+Client 共用）
-    host/                 # 事件、pending、presence、决策、路由、Server酱³
+    host/                 # 事件、pending、presence、决策、服务、路由、Server酱³
     client/               # 状态观察、浮动提醒卡、Web Notification、presence/ack、桥
     shared/               # 只放类型与纯函数
   test/                   # node:test + fake ctx/DOM
@@ -221,7 +234,7 @@ dsh-mobile-notify/
 
 **总预算**：本仓库约 2 周（不含 Shell 仓库的 M3 工作），与 DECISION“总计 2–3 周”一致。不要为了提前演示跳过 M1 的决策状态机测试；它是唯一容易悄悄错的逻辑。
 
-**实现状态（2026-11-21）**：M1/M2/M2.5 代码与安装已落地；Client 浮动提醒卡/通知/presence/ack/桥、插件页 Configuration 配置卡、`/mobile/settings`、configEditor/credentials、`mobile_notify` Web-first 与按对话 turnDone 已实现。95 项单测与构建通过；隔离 profile 中已验证配置卡保存 TAG、写入/清除 SendKey（响应不含 key）且插件保持运行。目标 profile 已移除 `dsh-web-ui-notify`；主实例已重启并运行。浮动提醒卡已改为右下角浮层，并支持“当前正在查看的 Session 不弹卡”。M3 真机验证、M4 连续使用仍未执行。
+**实现状态（2026-12-05）**：M1/M2/M2.5 代码与历史安装已落地；0.4.0 将 Host 拆成 core/events/tool 三行，core 提供 `mobileNotify` 服务，events/tool 为同包子路径行；Client 增加层门控、配置卡层状态与 60s/focus 刷新；移除 `notify.modelTool`。测试数与构建结果以最终 `npm run check` 为准；真实 profile 的三行启停尚未人工验证。目标 profile 历史上已移除 `dsh-web-ui-notify`；M3 真机验证、M4 连续使用仍未执行。
 
 ## 7. 验收清单
 
@@ -252,7 +265,10 @@ dsh-mobile-notify/
 | A19 | 当前正在查看触发事件的 Session | 页面可见/聚焦时不弹浮动卡；ack `delivered=true, via=in-page`，不推 Server酱³；页面隐藏/失焦仍可按系统通知/回退处理 |
 | A20 | 当前查看同一 Session 但页面隐藏/失焦 | 不弹浮动卡；走浏览器系统通知或回退，不因“当前会话”误抑制 |
 | A22 | 对话粒度 turnDone | 标题栏 🔔 可单独开/关当前对话；设置写入 Session 日志并在重开/重启后保留；未设置对话跟随全局；其他对话不受影响 |
-| A21 | 模型调用 `mobile_notify` | 进入与审批/提问相同的 Web-first 流程；页面内浮动卡/Web Notification 先行，无 ack 才回退 Server酱³；带 `dsh-notice` TAG 和当前会话深链；工具返回 `queued: true`；关闭 `notify.modelTool` 后工具不可见 |
+| A21 | 模型调用 `mobile_notify` | 进入与审批/提问相同的 Web-first 流程；页面内浮动卡/Web Notification 先行，无 ack 才回退 Server酱³；带 `dsh-notice` TAG 和当前会话深链；工具返回 `queued: true`；关闭 `dsh-mobile-notify-tool` 行后工具不可见 |
+| A23 | 三层独立启停 | Plugins 页三行独立开关；关闭 events 不影响 tool，关闭 tool 不影响 events |
+| A24 | core 关闭 | events/tool 行保持 pending，不执行、不报错；`/mobile/*` 路由不存在；Client bundle 不加载；无通知 |
+| A25 | 层状态与 Client 门控 | `/mobile/config`/health/settings 返回 layers；关闭 events 后 Client 自动浮动卡/系统通知/turn 按钮停止，关闭 tool 后 notice 不展示；focus/60s 内刷新 |
 
 ### 7.2 安全与错误
 
@@ -272,14 +288,15 @@ dsh-mobile-notify/
 | S12 | 配置卡保存 SendKey | 只回传 configured/writable/available；不进入 Config、日志、GET 响应或 React 持久化；清除后 record 删除 |
 | S13 | `mobile_notify` 标题/正文超长或含控制字符 | 工具返回明确错误；projection/`desp` 转义或截断；日志不记录正文 |
 | S14 | `PUT /mobile/session-settings` 的 sessionId 不存在/非法 | 404 或 400；不写 Session 日志；不影响其他对话 |
+| S15 | 关闭 events/tool 行时有未发推送 | 取消本层记录，不再回退 Server酱³；notice 清除 projection；其他层不受影响 |
 
 ### 7.3 工程
 
 | # | 场景 | 期望 |
 |---|---|---|
 | E1 | `pnpm check` | link-types + typecheck + tests + build 全绿 |
-| E2 | 构建产物 | `lib/index.js` 可被 Cordis 加载；`lib/client.js` 调用 `window.__ModuleLoader__.load({id:'dsh-mobile-notify',...})` |
-| E3 | 安装到目标 profile | Plugin Manager 出现一行；title/description/icon 正确；无元数据诊断 |
+| E2 | 构建产物 | `lib/index.js`、`lib/events.js`、`lib/tool.js` 可被 Cordis 加载；`lib/client.js` 调用 `window.__ModuleLoader__.load({id:'dsh-mobile-notify',...})` |
+| E3 | 安装到目标 profile | Plugin Manager 出现三行；title/description/icon 正确；无元数据诊断 |
 | E4 | 与 `dsh-web-ui-notify` 并存 | **不允许**；安装本插件前停用/移除旧插件 |
 | E5 | 页面加载 | 无未捕获异常；无重复 interval/listener；HMR/重载后状态干净 |
 | E6 | 默认配置 | 不误发真实推送；`transport=dryRun` 时只记录脱敏 payload |

@@ -1,6 +1,6 @@
 # 技术选型
 
-> 状态：**已定（2026-11-20）**；M1/M2 基础已按本选型实现，待安装/真机联调。本文的选择是实现依据；与 [DECISION.md](../../../DECISION.md) 冲突时以 DECISION 为准，与本目录其它文档冲突时以本文为准并回头修正。
+> 状态：**已定（2026-11-20；2026-12-05 补充三行拆分）**。本文的选择是实现依据；与 [DECISION.md](../../../DECISION.md) 冲突时以 DECISION 为准，与本目录其它文档冲突时以本文为准并回头修正。
 > 目标 DSH：`0.2.3-alpha.2`；Node：`^24.22.3 || >=26.13.1`；包名/Client bundle id：`dsh-mobile-notify`。
 
 ## 1. 结论表
@@ -10,10 +10,11 @@
 | 语言 | TypeScript 5.x，`strict` | DSH 的事件/客户端 API 类型复杂；编译期发现漂移 |
 | 运行时 | Node `^24.22.3 || >=26.13.1`（Host）；浏览器 ES2022（Client） | 与 DSH `0.2.3-alpha.2` 的引擎要求一致 |
 | 插件框架 | DSH 原生 Cordis 插件（Host `apply/Config`） | 不引入第二套生命周期；effect 自动释放 |
-| 包形态 | **单包双面**：一个 `package.json` 同时声明 `dsh.bundle` + `dsh.client` | 一次安装、一份配置、Host/Client 协议不漂移 |
+| 包形态 | **单包三行 + 双面**：一个 `package.json` 声明 `dsh.bundle` + `dsh.client`，core 用包根，events/tool 用子路径 exports | 一次安装、一份 Client；三行可独立启停；子路径行不会被识别为 Client row |
+| 服务协作 | Cordis `ctx.provide('mobileNotify')` + events/tool `inject` | core 关闭时依赖行保持 pending；无需额外 IPC |
 | 配置校验 | `@deepseek-ai/schemastery`（DSH 自带） | DSH 官方 Config 形态；加载时失败、可操作 |
-| 模型工具 | `@deepseek-ai/dsh-tools` 的 `defineTool`（DSH 自带） | 参数/输出 schema 与工具执行走 DSH 官方管线；运行时不打包 |
-| HTTP 服务 | DSH `ctx.webServer.register` + Node `IncomingMessage/ServerResponse` | 不引入 Express/Koa；只注册 8 个精确路由 |
+| 模型工具 | tool 行 + `@deepseek-ai/dsh-tools` 的 `defineTool`（DSH 自带） | 工具行独立启停；参数/输出 schema 走 DSH 官方管线；运行时不打包 |
+| HTTP 服务 | DSH `ctx.webServer.register` + Node `IncomingMessage/ServerResponse` | 不引入 Express/Koa；只由 core 注册 8 个精确路由 |
 | 认证 | DSH 浏览器 Cookie + Origin；路由声明 `auth: 'required'`，由 `webServer` 在 handler 前准入 | 不引入 deviceToken/配对；复用现有 oauth2 会话 |
 | 外发 HTTP | Node 内置 `fetch` + `AbortSignal.timeout` | 零第三方依赖；足够处理一次 JSON POST |
 | 客户端 UI | React 18（DSH 前端模块表提供）+ DSH 插槽 | 官方扩展点；主题/语言/插件页配置卡一致 |
@@ -59,19 +60,21 @@
 
 ## 3. 插件框架与包形态
 
-### 3.1 单包双面
+### 3.1 单包三行 + 双面
 
 `package.json` 的核心声明：
 
 ```json
 {
   "name": "dsh-mobile-notify",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./events": "./lib/events.js",
+    "./tool": "./lib/tool.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
@@ -106,9 +109,14 @@
       name: 'dsh-mobile-notify'
       config:
         publicBase: 'https://dsh.allenyou.top/'
+    - id: dsh-mobile-notify-events
+      name: 'dsh-mobile-notify/events'
+    - id: dsh-mobile-notify-tool
+      name: 'dsh-mobile-notify/tool'
 ```
 
-- **单包**：Host 根导出与 Client `./client` 同包；一次安装、一份版本号。
+- **单包三行**：core 用包根，events/tool 用子路径 exports；共享一个版本与一个 Client bundle。子路径行不会被识别为 Client row，Client 只从包根行加载。
+- **服务协作**：core `ctx.provide('mobileNotify')`；events/tool `inject: ['mobileNotify']`，core 关闭时保持 pending。
 - **不加 flavor/子包**：不做 `fcm`/`poll`/`realtime` 变体；未来若加 FCM，再拆包，不预先复杂化。
 - **不放进 monorepo**：本仓库独立；与 Shell 通过契约耦合，不通过 workspace 耦合。
 
@@ -116,22 +124,21 @@
 
 ```ts
 export const name = 'dsh-mobile-notify'
-export const inject = ['webServer', 'sessions', 'sessionProjections', 'tools']
+export const inject = ['webServer', 'sessions', 'sessionProjections']
 export const Config: Schema<Config> = ...
 export function apply(ctx: Context, config: Config): void { ... }
 ```
 
-- 所有监听器用 `ctx.on(..., { prepend: true })` 或等价格式注册，随 plugin fiber 释放。
+- core 只负责通知能力；事件观察在 `src/events-plugin.ts`（`inject = ['sessions','mobileNotify']`），工具注册在 `src/tool-plugin.ts`（`inject = ['tools','mobileNotify']`）；均随各自 row fiber 释放。
 - 所有路由由 `registerRoutes()` 一次性注册；同一 path 的 GET/PUT 在 handler 内按 method 分派（DSH 不允许重复 exact path）。注册失败时先撤销已注册路由再抛错，避免 HMR 残留半套路由。
 - `sessionTitle` 是可选服务：`ctx.get('sessionTitle')`，缺失时用短 sessionId，不阻塞加载。
 - 不注入 `approval`/`userQuestions` 服务（只观察事件），避免不必要的加载顺序依赖。
-- `tools` 是必需的：Host 通过 `defineTool` 注册 `mobile_notify`；`notify.modelTool=false` 时只跳过工具，不影响路由/事件。
 - `sessionProjections` 是必需的：`mobileNotify` projection 广播模型通知和按对话 turnDone；插件记录使用 `plugin:dsh-mobile-notify/*` 命名。
 - Client 入口注入 `uiSession.sessionStatus`（DSH 0.2.3 起该服务由 `@deepseek-ai/dsh-client-ui-session-status` 提供）。
 - 加载失败策略：
   - `publicBase` 缺失/非法 → Config 校验失败；bundle patch 给 `https://dsh.allenyou.top/` 默认值，安装后即可进配置页；
   - `transport=serverchan3` 无 SendKey → 插件仍加载，发送时返回 credentials missing；配置卡可写入 SendKey；
-  - `webServer`/`sessions`/`sessionProjections`/`tools` 缺失 → 依赖注入失败，不静默降级；`mobile_notify` 注册失败只 warning。
+  - core 缺 `webServer`/`sessions`/`sessionProjections` → 依赖注入失败，不静默降级；events 缺 `sessions` 或 tool 缺 `tools` → 对应行 pending，不阻塞 core。
 - SendKey 通过 `ctx.get('credentials')` **按操作解析**（不在插件激活时缓存），不进入 Config；配置卡保存走 `ctx.get('configEditor').edit(ctx.fiber.entry, ...)`。DSH 的 `ctx.get` 只返回已激活 fiber 的服务，而 credentials/configEditor 的异步启动可能晚于本插件激活，因此这两项必须按需读取。
 
 ### 3.3 Client 入口
@@ -188,22 +195,28 @@ export function apply(ctx: Context): void { ... }
 ### 5.1 产物
 
 ```text
-lib/index.js    # Host：ESM，Target node24（实际运行时 >=24.9）
+lib/index.js    # core Host：ESM，Target node24
+lib/events.js   # events Host 行
+lib/tool.js     # tool Host 行
 lib/client.js   # Client：CJS，包在 window.__ModuleLoader__.load({ id, factory }) 里
 ```
 
-- `lib/` 是构建产物，**不入库**（`.gitignore`）；本地安装前先 `pnpm build`。
+- `lib/` 是构建产物；仓库为支持 `github:` 安装而提交它，改源码后先 `pnpm build`。
 - 生成 sourcemap；不生成 `.d.ts`。
 - 不把 DSH 包、React、Node 内置模块打进产物。
 
 ### 5.2 esbuild 配置
 
-Host：
+Host（三个入口共用配置）：
 
 ```js
-await build({
-  entryPoints: ['src/index.ts'],
-  outfile: 'lib/index.js',
+for (const [entry, outfile] of [
+  ['src/index.ts', 'lib/index.js'],
+  ['src/events-plugin.ts', 'lib/events.js'],
+  ['src/tool-plugin.ts', 'lib/tool.js'],
+]) await build({
+  entryPoints: [entry],
+  outfile,
   bundle: true,
   format: 'esm',
   platform: 'node',
@@ -276,9 +289,12 @@ await build({
 | Server酱³ | payload 字段、detail 三档、单行链接、percent-encode、sc. 保留键、超时/重试/限流、失败不抛 |
 | Server酱³ TAG | 默认/覆盖/顺序/去重/空列表/字符与数量上限/`enabled=false`；test 用 test Tag |
 | 路由 | bootstrap 302/`Cache-Control`、错误 Origin、缺 Cookie、Content-Type、2KB、429、错误 method |
+| core 服务 | `queueNotice` 入队/写 projection/失败 resolve、`layers`、`cancelKinds`、`turnDoneFor` |
+| events 行 | 开关过滤、turnDone 覆盖、next/resolve、卸载取消 |
+| tool 行 | 注册、参数校验、core 不可用、卸载取消 |
 | 配置 | 默认值、非法 publicBase、serverchan3 缺凭据、未知字段忽略、数值边界 |
-| 客户端纯函数 | delivered 判定、`via/reason`、通知 tag 去重、500ms 去抖取消、页面隐藏/聚焦、权限 unsupported/denied |
-| 构建/包 | `lib/index.js` 可 import；`lib/client.js` 在 fake loader 下注册 id；package exports/files 完整 |
+| 客户端纯函数 | delivered 判定、`via/reason`、通知 tag 去重、500ms 去抖取消、页面隐藏/聚焦、权限 unsupported/denied、层门控 |
+| 构建/包 | `lib/{index,events,tool}.js` 可 import；`lib/client.js` 在 fake loader 下注册 id；patch 三行与 exports 完整 |
 
 ### 6.3 不放进自动化门禁
 
@@ -308,7 +324,8 @@ await build({
 - 图形配置：`/mobile/settings` GET/PUT + `configEditor`；普通字段保存会重启插件。SendKey 写入/清除也走该 API。
 - `serverchan3.tags.*`：`enabled`、`namespace`、`includeNamespace`、`includeKind`、`kindTags`、`extra`；默认 `dsh` + `dsh-<kind>`（含 `dsh-notice`），只做低基数分组。
 - **TAG 的用法**：官方 API 的 `tags` 是 `|` 分隔的字符串，App 会按消息自动聚合 Tag、允许过滤/阅读偏好，但不能手工改名/删除；所以只用稳定、低基数的分组，不用会话名/原因/sessionId。细节见 [architecture.md](architecture.md) §8.3。
-- `notify.*`：事件开关、`modelTool`（是否注册 `mobile_notify`）、`turnDone`（全局默认）、`debounceMs`、`graceMs`、`detail`、`inPageCountsAsDelivered`、`webNotification`、`inPage`。
+- `notify.*`：事件开关、`turnDone`（全局默认）、`debounceMs`、`graceMs`、`detail`、`inPageCountsAsDelivered`、`webNotification`、`inPage`。`notify.modelTool` 已移除；tool 行开关取代。
+- 配置归属：仍集中在 core 行；events/tool 行没有独立 Config。events 读取 core 的 `notify.*` 过滤条件。
 - 按对话 turnDone：不属于 Config；通过 `PUT /mobile/session-settings` 写 Session 插件记录，未设置时跟随全局 `notify.turnDone`。
 - `privacy.*`：会话标题/原因/工具名是否进入摘要。
 - `limits.*`：body 大小、限流、推送超时/重试/每分钟上限。
@@ -322,7 +339,8 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 # 重启 DSH Web；浏览器刷新
 ```
 
-- 本地目录安装时 `lib/` 必须已构建；`.gitignore` 忽略 `lib/`，不要从干净 checkout 直接安装。
+- 本地目录安装时 `lib/` 必须已构建；仓库为支持 `github:` 安装而提交 `lib/`，改源码后重新 `pnpm build`。
+- 安装/更新后应出现三行（core/events/tool）；core 必须启用，events/tool 才会激活。
 - 目标 profile 中停用/移除 `dsh-web-ui-notify`；两者并存会重复通知。
 - **必须用本地路径安装**；不要按包名从 registry 安装，以免拿到同名社区包 `dsh-mobile-notify`。
 - 先 `transport: dryRun` 验证 presence/ack/浮动提醒卡，再切 `serverchan3` 做真实推送；发一次测试推送让 `dsh`/`dsh-test` Tag 出现在 App 侧栏，再设置 Tag 过滤/阅读偏好。
@@ -333,6 +351,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 ### 8.3 升级/回滚
 
 - DSH 升级：先改 `engines.dsh` 并跑 `pnpm check` + 手工验收；Client API 变化可能导致只读字段/插槽失效。0.2.3 起 `uiSession.sessionStatus` 改由独立 Client 包提供，已加入 `dsh.client.inject` 与模块 inject。
+- 插件 0.4.0 升级：bundle patch 新增 events/tool 两行；原 core 行与配置保留。`notify.modelTool` 被忽略，下一次保存移除；用 tool 行开关控制模型工具。
 - 插件回滚：停用本插件、重新启用 `dsh-web-ui-notify`（或什么都不用）；本插件不持久化数据，无需迁移。
 - 配置泄漏/换 SendKey：只改 Host 配置并重启；已发出的历史推送无法撤回。
 

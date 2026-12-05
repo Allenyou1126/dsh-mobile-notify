@@ -3,7 +3,7 @@
   "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Web-first notifications for DeepSeek Harness approvals/questions, with Server酱³ App fallback, scopen deep links, a model-facing mobile_notify tool, and per-conversation turn-done controls.",
+  "description": "Web-first notifications for DeepSeek Harness approvals/questions, with Server酱³ App fallback, scopen deep links, a model-facing mobile_notify tool, per-conversation turn-done controls, and independently switchable capability/event/tool layers.",
   "author": "Allenyou1126",
   "repository": {
     "type": "git",

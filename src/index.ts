@@ -5,6 +5,7 @@ import { credentialsOf, readSendkey } from './host/credentials.ts'
 import { DecisionEngine } from './host/decision.ts'
 import { registerEventObservers, type EventContext } from './host/events.ts'
 import { PresenceStore } from './host/presence.ts'
+import { createMobileNotifyService, MOBILE_NOTIFY_SERVICE } from './host/service.ts'
 import { SettingsService, configEditorOf } from './host/settings.ts'
 import { registerRoutes, type RouteWebServer } from './host/routes.ts'
 import { ServerChanTransport } from './host/serverchan3.ts'
@@ -22,6 +23,7 @@ export interface HostContext extends EventContext {
   logger: Logger
   effect: (callback: () => (() => void) | void, label?: string) => void
   fiber?: { entry?: unknown }
+  provide: (name: string, value: unknown) => unknown
 }
 
 /** Mount the Host half; invalid config fails the plugin load with an actionable error. */
@@ -70,6 +72,16 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
       sessionState.clearNotice(session as SessionAppendLike, event.callId ?? event.eventId)
     },
   })
+
+  // The capability layer other bundle rows (events/tool) consume. They resolve
+  // it per operation, so a core restart never leaves a retired engine behind.
+  ctx.provide(MOBILE_NOTIFY_SERVICE, createMobileNotifyService({
+    config,
+    clock,
+    engine,
+    sessionState,
+    hasService: name => ctx.get(name) !== undefined,
+  }))
 
   registerEventObservers(ctx, engine, {
     turnDone: session => sessionState.turnDoneFor(session) ?? config.notify.turnDone,

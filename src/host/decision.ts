@@ -132,6 +132,22 @@ export class DecisionEngine {
     this.unsubscribe()
   }
 
+  /**
+   * Cancel live records selected by kind. Layer rows call this when they are
+   * switched off so a pending notification cannot still fall back to the phone.
+   */
+  public cancelWhere(predicate: (event: NormalizedEvent) => boolean): void {
+    for (const record of [...this.records.values()]) {
+      if (!predicate(record.event)) continue
+      this.clearTimers(record)
+      record.pushAbort?.abort()
+      record.pushAbort = undefined
+      record.state = 'resolved'
+      this.endNotice(record, 'suppressed')
+      this.records.delete(record.baseKey)
+    }
+  }
+
   private findRecord(ack: AckInput): PendingRecord | undefined {
     const exact = this.records.get(keyForAck(ack))
     if (exact !== undefined) return exact

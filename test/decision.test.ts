@@ -262,6 +262,24 @@ test('dispose cancels pending timers and future pushes', async () => {
   assert.equal(transport.sent.length, 0)
 })
 
+test('cancelWhere cancels matching records and ends notices', async () => {
+  const ends: string[] = []
+  const { clock, engine, transport } = harness({}, (event, outcome) => {
+    ends.push(`${event.kind}:${outcome}`)
+  })
+  engine.begin(makeEvent())
+  engine.begin(makeEvent({ kind: 'notice', callId: 'notice-1', oneShot: true, noticeTitle: 'Build done' }))
+  engine.cancelWhere(event => event.kind === 'notice')
+  assert.equal(engine.pendingCount, 1)
+  assert.deepEqual(ends, ['notice:suppressed'])
+  engine.cancelWhere(event => event.kind === 'approval')
+  assert.equal(engine.pendingCount, 0)
+  clock.advance(2000)
+  await flush()
+  assert.equal(transport.sent.length, 0)
+  engine.dispose()
+})
+
 test('disabled event kinds are ignored', async () => {
   const { clock, engine, transport } = harness({ approval: false })
   engine.begin(makeEvent())

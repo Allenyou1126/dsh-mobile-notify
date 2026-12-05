@@ -64,6 +64,7 @@ interface FakeContext {
   routes: Map<string, Route>
   listeners: Map<string, (...args: unknown[]) => unknown>
   tools: ToolDefinition[]
+  services: Map<string, unknown>
   cleanups: Array<() => void>
 }
 
@@ -71,6 +72,7 @@ function makeContext(): FakeContext {
   const routes = new Map<string, Route>()
   const listeners = new Map<string, (...args: unknown[]) => unknown>()
   const tools: ToolDefinition[] = []
+  const services = new Map<string, unknown>()
   const cleanups: Array<() => void> = []
   const toolsService = {
     register(definition: ToolDefinition) {
@@ -91,17 +93,22 @@ function makeContext(): FakeContext {
     on: (event: string, listener: (...args: unknown[]) => unknown) => {
       listeners.set(event, listener)
     },
+    provide: (name: string, value: unknown) => {
+      services.set(name, value)
+      return () => { services.delete(name) }
+    },
     effect: (callback: () => (() => void) | void) => {
       const cleanup = callback()
       if (typeof cleanup === 'function') cleanups.push(cleanup)
     },
   }
-  return { ctx: ctx as unknown as HostContext, routes, listeners, tools, cleanups }
+  return { ctx: ctx as unknown as HostContext, routes, listeners, tools, services, cleanups }
 }
 
 test('apply registers routes, event observers, and the mobile_notify tool', () => {
   const fake = makeContext()
   apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
+  assert.ok(fake.services.has('mobileNotify'))
   assert.deepEqual([...fake.routes.keys()].sort(), [
     '/mobile/ack',
     '/mobile/bootstrap',

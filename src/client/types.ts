@@ -11,14 +11,9 @@ export interface SessionRow {
   readonly origin?: string
 }
 
-export interface SessionProjectionSnapshot {
-  readonly values: Readonly<Record<string, unknown>>
-}
-
 export interface SessionListSnapshot {
   readonly ids: readonly string[]
   readonly byId: Record<string, SessionRow | undefined>
-  readonly projectionsBySession?: Readonly<Record<string, SessionProjectionSnapshot | undefined>>
 }
 
 export interface PendingInteraction {
@@ -119,8 +114,10 @@ export interface ClientConfig {
   turnDone: boolean
   /** The events row is active; auto reminders and the turn toggle depend on it. */
   eventsLayer: boolean
-  /** The tool row is active; model notices published by the projection depend on it. */
+  /** The tool row is active; model notices polled from the Host depend on it. */
   toolLayer: boolean
+  /** Explicit per-Session turn-done overrides; a missing id follows `turnDone`. */
+  sessions: Record<string, boolean>
   events: {
     approval: boolean
     question: boolean
@@ -140,6 +137,7 @@ export const DEFAULT_CLIENT_CONFIG: ClientConfig = {
   turnDone: false,
   eventsLayer: true,
   toolLayer: true,
+  sessions: {},
   events: {
     approval: true,
     question: true,

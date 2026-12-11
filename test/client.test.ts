@@ -6,6 +6,8 @@ import { decideDelivery, kindTitle, notificationTitle, summarizePending } from '
 import { buildPresencePayload, environmentWithShell } from '../src/client/presence.ts'
 import { DEFAULT_CLIENT_CONFIG, type ClientConfig, type PendingItem } from '../src/client/types.ts'
 import type { Translate } from '../src/client/locale.ts'
+import { noticeItem, parseNoticeResponse } from '../src/client/notices.ts'
+import { SessionOverrides } from '../src/client/session-store.ts'
 
 const t: Translate = key => key
 
@@ -200,6 +202,7 @@ test('parseClientConfig validates fields and falls back safely', () => {
     turnDone: true,
     eventsLayer: false,
     toolLayer: true,
+    sessions: {},
     events: { approval: true, question: false, planReview: true },
     settleMs: 300,
     detail: 'title',
@@ -253,4 +256,72 @@ test('ack payload carries the optional callId and failure reason', () => {
   const failed = buildAckPayload(item(), 'client-1', 'web', false, 'none', 'unsupported', new Date(0))
   assert.equal(failed.delivered, false)
   assert.equal(failed.reason, 'unsupported')
+})
+
+test('parseClientConfig keeps explicit per-session turn-done overrides', () => {
+  const parsed = parseClientConfig({ client: {}, layers: {}, sessions: { 'session-1': true, 'session-2': 'yes', 'bad id': false } })
+  assert.ok(parsed !== undefined)
+  assert.deepEqual(parsed.sessions, { 'session-1': true })
+  const missing = parseClientConfig({ client: {}, layers: {} })
+  assert.deepEqual(missing?.sessions, {})
+})
+
+test('parseNoticeResponse keeps well-formed notices and drops the rest', () => {
+  const views = parseNoticeResponse({
+    notices: [
+      { sessionId: 'session-1', key: 'notice-1', title: 'Build done', body: 'All tests pass.', createdAt: 42 },
+      { sessionId: 'session-1', key: 'notice-2', title: 'No body', createdAt: 43 },
+      { sessionId: 'session-1', key: '', title: 'Bad key', createdAt: 44 },
+      { sessionId: 'session-1', key: 'notice-5', title: '', createdAt: 45 },
+      { sessionId: 'session-1', key: 'notice-6', title: 'Bad time', createdAt: 'soon' },
+      { nope: true },
+    ],
+  })
+  assert.deepEqual(views, [
+    { sessionId: 'session-1', key: 'notice-1', title: 'Build done', body: 'All tests pass.', createdAt: 42 },
+    { sessionId: 'session-1', key: 'notice-2', title: 'No body', createdAt: 43 },
+  ])
+  assert.deepEqual(parseNoticeResponse({ notices: 'nope' }), [])
+  assert.deepEqual(parseNoticeResponse(null), [])
+})
+
+test('noticeItem maps a Host notice onto the pending payload', () => {
+  const item = noticeItem({ sessionId: 'session-1', key: 'notice-1', title: 'Build done', createdAt: 42 }, 'Refactor database')
+  assert.deepEqual(item, {
+    key: 'session-1:notice-1',
+    sessionId: 'session-1',
+    kind: 'notice',
+    rawKind: 'notice',
+    waitKey: 'notice-1',
+    callId: 'notice-1',
+    label: 'Refactor database',
+    noticeTitle: 'Build done',
+    createdAt: 42,
+  })
+})
+
+test('SessionOverrides replaces, updates, and notifies only on change', () => {
+  const store = new SessionOverrides()
+  let notified = 0
+  const unsubscribe = store.subscribe(() => { notified += 1 })
+  assert.equal(store.get('session-1'), undefined)
+
+  store.replaceAll({ 'session-1': true })
+  assert.equal(store.get('session-1'), true)
+  assert.equal(notified, 1)
+
+  store.replaceAll({ 'session-1': true })
+  assert.equal(notified, 1)
+
+  store.set('session-1', false)
+  assert.equal(store.get('session-1'), false)
+  assert.equal(notified, 2)
+
+  store.set('session-1', null)
+  assert.equal(store.get('session-1'), undefined)
+  assert.equal(notified, 3)
+
+  unsubscribe()
+  store.set('session-2', true)
+  assert.equal(notified, 3)
 })

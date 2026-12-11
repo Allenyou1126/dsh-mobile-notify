@@ -19,7 +19,7 @@ function makeDefinition(options: { queue?: boolean; missing?: boolean } = {}) {
       return options.queue !== false
     },
     turnDoneFor: () => null,
-    sessionStateStatus: () => 'ready',
+    storageStatus: () => 'ready',
     layers: () => ({ events: false, tool: true }),
     cancelKinds: () => {},
   }

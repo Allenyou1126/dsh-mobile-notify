@@ -109,12 +109,13 @@ test('apply registers routes and provides the capability service without events 
   const fake = makeContext()
   apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
   assert.ok(fake.services.has('mobileNotify'))
-  assert.deepEqual(inject, ['webServer', 'sessions', 'sessionProjections'])
+  assert.deepEqual(inject, ['webServer', 'sessions'])
   assert.deepEqual([...fake.routes.keys()].sort(), [
     '/mobile/ack',
     '/mobile/bootstrap',
     '/mobile/config',
     '/mobile/health',
+    '/mobile/notices',
     '/mobile/presence',
     '/mobile/push/test',
     '/mobile/session-settings',
@@ -267,5 +268,87 @@ test('invalid presence JSON is rejected without touching the store', async () =>
   await health.handler(makeRequest('GET'), healthRes)
   const payload = JSON.parse(healthRes.body) as { presence: { web: number } }
   assert.equal(payload.presence.web, 0)
+  for (const cleanup of fake.cleanups.reverse()) cleanup()
+})
+
+test('per-session turn-done overrides persist through the storage domain', async () => {
+  const records = new Map<string, unknown>()
+  const fake = makeContext({
+    storageDomain: {
+      async open() {
+        const table = {
+          get: (key: string) => records.get(key),
+          entries: () => records.entries(),
+          async put(key: string, value: unknown) { records.set(key, value) },
+          async delete(key: string) { return records.delete(key) },
+        }
+        return { table: () => table, async close() {} }
+      },
+    },
+  })
+  apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
+
+  const configRoute = fake.routes.get('/mobile/config')
+  const settingsRoute = fake.routes.get('/mobile/session-settings')
+  assert.ok(configRoute !== undefined && settingsRoute !== undefined)
+
+  const put = makeResponse()
+  await settingsRoute.handler(makeRequest('PUT', { sessionId: 'session-1', turnDone: true }), put)
+  assert.equal(put.status, 200)
+  assert.deepEqual(records.get('session-1'), { turnDone: true })
+
+  const config = makeResponse()
+  await configRoute.handler(makeRequest('GET'), config)
+  const payload = JSON.parse(config.body) as { sessions: Record<string, boolean> }
+  assert.deepEqual(payload.sessions, { 'session-1': true })
+  for (const cleanup of fake.cleanups.reverse()) cleanup()
+})
+
+test('queued model notices are listed for the page and leave after delivery', async () => {
+  const fake = makeContext()
+  apply(fake.ctx, { publicBase: 'https://dsh.example/', transport: 'dryRun' })
+  const noticesRoute = fake.routes.get('/mobile/notices')
+  const ackRoute = fake.routes.get('/mobile/ack')
+  assert.ok(noticesRoute !== undefined && ackRoute !== undefined)
+
+  const empty = makeResponse()
+  await noticesRoute.handler(makeRequest('GET'), empty)
+  assert.deepEqual(JSON.parse(empty.body), { notices: [] })
+
+  const core = fake.services.get('mobileNotify') as {
+    queueNotice: (input: { title: string; body?: string; session?: { id: string } }) => boolean
+  }
+  assert.equal(core.queueNotice({ title: 'Build done', body: 'All tests pass.', session: { id: 'session-1' } }), true)
+
+  const listed = makeResponse()
+  await noticesRoute.handler(makeRequest('GET'), listed)
+  const payload = JSON.parse(listed.body) as {
+    notices: Array<{ sessionId: string; key: string; title: string; body?: string }>
+  }
+  assert.equal(payload.notices.length, 1)
+  assert.equal(payload.notices[0]?.sessionId, 'session-1')
+  assert.equal(payload.notices[0]?.title, 'Build done')
+  assert.equal(payload.notices[0]?.body, 'All tests pass.')
+
+  const key = payload.notices[0]?.key ?? ''
+  const ack = makeResponse()
+  await ackRoute.handler(makeRequest('POST', {
+    contract: 1,
+    clientId: 'client-1',
+    platform: 'web',
+    sessionId: 'session-1',
+    kind: 'notice',
+    key,
+    callId: key,
+    delivered: true,
+    via: 'in-page',
+    reason: 'none',
+    at: new Date(0).toISOString(),
+  }), ack)
+  assert.equal(ack.status, 204)
+
+  const after = makeResponse()
+  await noticesRoute.handler(makeRequest('GET'), after)
+  assert.deepEqual(JSON.parse(after.body), { notices: [] })
   for (const cleanup of fake.cleanups.reverse()) cleanup()
 })

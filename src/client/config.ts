@@ -1,6 +1,8 @@
 /** Parse the Host's client-facing config; malformed fields fall back to defaults. */
 import { DEFAULT_CLIENT_CONFIG, type ClientConfig, type PendingKind } from './types.ts'
 
+const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -24,6 +26,12 @@ export function parseClientConfig(value: unknown): ClientConfig | undefined {
   }
   const detail = client.detail
   const settle = client.settleMs
+  const sessions: Record<string, boolean> = {}
+  if (isRecord(value.sessions)) {
+    for (const [sessionId, turnDone] of Object.entries(value.sessions)) {
+      if (typeof turnDone === 'boolean' && SESSION_ID_PATTERN.test(sessionId)) sessions[sessionId] = turnDone
+    }
+  }
   return {
     inPage: bool('inPage', DEFAULT_CLIENT_CONFIG.inPage),
     webNotification: bool('webNotification', DEFAULT_CLIENT_CONFIG.webNotification),
@@ -34,6 +42,7 @@ export function parseClientConfig(value: unknown): ClientConfig | undefined {
     turnDone: bool('turnDone', DEFAULT_CLIENT_CONFIG.turnDone),
     eventsLayer: layer('eventsLayer', 'events'),
     toolLayer: layer('toolLayer', 'tool'),
+    sessions,
     events: {
       approval: event('approval'),
       question: event('question'),

@@ -10,6 +10,9 @@ const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
   version: string
   exports: Record<string, string>
   files: string[]
+  engines: Record<string, string>
+  dependencies: Record<string, string>
+  peerDependencies: Record<string, string>
   dsh: { bundle: { patch: string }; client: { platform: string } }
 }
 const patch = readFileSync(resolve(ROOT, 'cordis.patch.yml'), 'utf8')
@@ -22,7 +25,10 @@ test('the bundle exports the core, events, tool, and client entry points', () =>
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.ok(pkg.files.includes('lib'))
-  assert.equal(pkg.version, '0.4.1')
+  assert.equal(pkg.version, '0.5.0')
+  assert.equal(pkg.engines.dsh, '^0.2.3-alpha.4 || ^0.3.0-alpha.1')
+  assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '3.20.0-alpha.4')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'], '^0.2.3-alpha.4 || ^0.3.0-alpha.1')
 })
 
 test('the bundle patch declares the three independently switchable rows', () => {

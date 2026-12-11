@@ -1,7 +1,7 @@
 # 架构、协议与状态机
 
-> 状态：0.4.1 三层拆分与 DSH 0.2.3-alpha.4 兼容修复已实现（2026-12-06）：core 包根行提供 `mobileNotify` 服务，events/tool 为同包子路径行；`appendPluginRecord` 在运行时按 `dsh-session-store` → `dsh-session` 解析，避免 Host 入口 inactive；配置仍集中 core，`notify.modelTool` 已移除。真实 profile 配置卡显示待重启确认。
-> 接口基线：[plugin-contract.md](../../../dsh-android-shell/.agents/specs/plugin-contract.md) v1；产品取舍：[DECISION.md](../../../DECISION.md)；目标 DSH `0.2.3-alpha.2`。
+> 状态：0.5.0 已按 DSH 规范去掉实验性 Session 插件记录（2026-12-11）：core 包根行提供 `mobileNotify` 服务，events/tool 为同包子路径行；per-session turnDone 改存插件自己的 storage domain（`mobile_notify/turn_done`），模型通知改由 `GET /mobile/notices` + Client 5 秒轮询送达页面；`defineTool` 保留，`@deepseek-ai/dsh-tools` 以 peerDependency 声明、由 profile 解析到运行中安装副本。配置仍集中 core，`notify.modelTool` 已移除。
+> 接口基线：[plugin-contract.md](../../../dsh-android-shell/.agents/specs/plugin-contract.md) v1；产品取舍：[DECISION.md](../../../DECISION.md)；目标 DSH `0.3.0-alpha.1`（兼容声明含 `0.2.3-alpha.4`）。
 > 本文里的“契约”指 Shell ↔ 本插件的 v1 契约；本文新增的兼容性扩展集中在 §11。
 
 ## 1. 组件与数据流
@@ -12,7 +12,8 @@
 │   ├─ uiSession.sessionStatus（所有会话的 pendingInteraction）                 │
 │   ├─ 右下角浮动提醒卡（shell.overlay） + 浏览器 Notification（页面存活时）   │
 │   ├─ presence / ack → POST /mobile/presence, /mobile/ack                     │
-│   ├─ GET /mobile/config（客户端开关）                                        │
+│   ├─ GET /mobile/config（客户端开关 + turnDone 覆盖）                        │
+│   ├─ GET /mobile/notices（5 秒轮询待发送的模型通知）                          │
 │   └─ window.__dshMobile.openSession/setForeground                            │
 │                                                                             │
 │  Android Shell（另一仓库）只负责 WebView、登录、scopen extras、JS 桥调用      │
@@ -21,7 +22,7 @@
 ┌──────────────────────────────────┴──────────────────────────────────────────┐
 │ DSH Web 进程 + dsh-mobile-notify bundle（本仓库）                            │
 │   ├─ core 行（包根）：传输、归一化、debounce、pending、presence/ack、        │
-│   │  回退决策、Session projection、/mobile/* 路由、配置、Client              │
+│   │  回退决策、turnDone storage、/mobile/* 路由、配置、Client               │
 │   ├─ events 行（./events）：观察 approval/question/session/event，按配置过滤  │
 │   ├─ tool 行（./tool）：注册 mobile_notify，经 core 服务入队                 │
 │   └─ 三行通过 mobileNotify / mobileNotifyEvents / mobileNotifyTool 服务协作  │
@@ -30,7 +31,7 @@
                      ┌─────────────┴──────────────┐
                      ▼                            ▼
               Server酱³ API                （无 FCM / MiPush SDK /
-              → Server酱³ App（MiPush）       无轮询 / 无 SSE / 无长连接）
+              → Server酱³ App（MiPush）       无 SSE / 无长连接；仅通知轮询）
               → scopen://top.allenyou.dsh
               → Android Shell 的 MainActivity
 ```
@@ -39,10 +40,10 @@
 
 | 组件 | 负责 | 不负责 |
 |---|---|---|
-| core 行（本仓库） | 传输、pending、presence/ack、回退决策、Session projection、HTTP 路由、配置/日志；提供 `mobileNotify` 服务 | 不观察 DSH 事件、不注册模型工具；不改审批结果、不持设备 token |
+| core 行（本仓库） | 传输、pending、presence/ack、回退决策、turnDone storage、HTTP 路由、配置/日志；提供 `mobileNotify` 服务 | 不观察 DSH 事件、不注册模型工具、不写 Session 日志；不改审批结果、不持设备 token |
 | events 行（本仓库） | 观察审批/提问/turn，按 core 配置过滤后调用 `mobileNotify`；卸载时取消本层未发推送 | 不做传输/路由；不改变审批链 |
 | tool 行（本仓库） | 注册 `mobile_notify`，校验参数后调用 core `queueNotice`；卸载时取消 notice | 不发网络请求；不读审批全文 |
-| Client（本仓库） | 全量 pending 观察、右下角浮动提醒卡、Web Notification、presence/ack、JS 桥、插件页 Configuration 配置卡 | 不直接发 Server酱³、不持 SendKey、不做审批动作 |
+| Client（本仓库） | 全量 pending 观察、模型通知轮询与发布、右下角浮动提醒卡、Web Notification、presence/ack、JS 桥、插件页 Configuration 配置卡 | 不直接发 Server酱³、不持 SendKey、不做审批动作 |
 | Android Shell（另一仓库） | WebView、bootstrap、Cookie、`scopen` extras、文件/返回/Insets | 不发 HTTP presence/ack、不做 Web 通知、不实现 Host |
 | Server酱³ App | MiPush 收信、展示通知、按 `scopen` 拉起 DSH | 不保证 MIUI 关联启动放行、不是 DSH 的通知图标 |
 | oauth2-proxy/Zitadel | `/mobile/*` 的外部认证、DSH 浏览器 Cookie 的登录流程 | 不参与 presence/ack 语义 |
@@ -86,7 +87,7 @@
 约束：
 
 - 审批/提问/turn 的观察与 `enabled` 过滤在 events 行；core 只执行决策与传输。events 行卸载时 `cancelKinds(['approval','question','plan-review','turn'])`。
-- `mobile_notify` 的注册与参数校验在 tool 行；tool 行卸载时 `cancelKinds(['notice'])` 并清除 notice projection。
+- `mobile_notify` 的注册与参数校验在 tool 行；tool 行卸载时 `cancelKinds(['notice'])` 取消未完成的 notice，Client 下一次轮询回收已发布项。
 - 没有 `agent` 的 `user-questions/request`（非会话级请求）**跳过 Host 推送**；仍调用 `next()`，不影响回答。Client 端仍可能看到 pending（来自 DSH 自身），但没有 Host 记录可关联。
 - 审批/提问的观察者**必须**调用 `next()`；不能吞掉事件、不能改变返回值。
 - 观察者里的任何异常都必须被捕获；不能冒泡到 waterfall。参考实现骨架：
@@ -156,11 +157,13 @@ resolved（next 返回/抛错/abort）：
 - 不推送子代理：用会话元数据里的 `origin`/父会话信息判断。取不到可靠判定时，turn-done **保守不推**（审批/提问不受影响）；默认配置本来关闭，漏推只影响“完成提醒”，不影响可回答性。
 - turn 记录的 ack 由 Client 观察 `sessionStatus.completionUnread` 变化上报 `kind=turn`；Host 只需在窗口内等 delivered。若 Client 未实现，回退为“无 web 就推、有 web 超时推”；不会阻塞审批链。
 
-### 3.5 Session 插件记录兼容（0.4.1）
+### 3.5 插件自有状态（0.5.0）
 
-- DSH 0.2.3-alpha.4 把 `appendPluginRecord` 从 `@deepseek-ai/dsh-session` 移到 `@deepseek-ai/dsh-session-store`；静态 import 旧包会在模块实例化阶段失败，导致 core 行 inactive、Client 不加载、配置卡不显示。
-- `src/host/session-record.ts` 用运行时动态 import 解析：先 `@deepseek-ai/dsh-session-store`，失败再 `@deepseek-ai/dsh-session`；成功返回 `appendPluginRecord`，两者都没有时返回一个调用即抛错的占位函数。
-- 该模块使用 top-level await；esbuild ESM 产物保留动态 import，因此 alpha.2/alpha.4 都能加载。配置卡/Client 依赖 core 行激活，这一修复是 0.4.1 恢复配置卡的关键。
+- DSH 文档把 `appendPluginRecord()` 保留给实验包（Session 格式迁移只尽力保留这些记录），因此本插件不再写 `plugin:dsh-mobile-notify/*` 记录，也不注册 `mobileNotify` Session projection。
+- per-session turnDone 存在插件自己的 storage domain：domain `mobile_notify`、table `turn_done`、`version: 1`、record `{ turnDone: boolean }`（无记录=跟随全局）。`src/host/storage.ts` 的 `TurnDoneStore` 负责 `open/close`、`already-open` 重试、内存镜像与写失败语义；`valueSchema` 只需实现 `parse`（storage domain 运行时调用它）。
+- storage 服务缺失或打开失败时插件仍加载：覆盖值只在内存生效，`/mobile/health` 的 `storage` 报 `unavailable`/`error`，日志一条 warn。
+- 模型通知不再经过 Session 日志：Host 在 `DecisionEngine` 里保留 live notice，`GET /mobile/notices` 把它列给页面；Client 5 秒轮询后用 `registerPendingInteraction` 发布，ack 后记录被删除、轮询结果自然消失。
+- notice 的 ack 宽限为 `NOTICE_ACK_MS`（15 秒，`src/shared/timing.ts`），其他 kind 仍用 `notify.graceMs`；这样页面有一个轮询周期的时间来显示页内提醒。
 
 ## 4. Pending store
 
@@ -344,6 +347,7 @@ t0+?      手机回到前台（grace 内，且 inPage=true）→ 取消未发推
   {
     "contract": 1,
     "layers": { "events": true, "tool": true },
+    "sessions": { "session-1": true },
     "client": {
       "inPage": true,
       "webNotification": true,
@@ -431,11 +435,13 @@ t0+?      手机回到前台（grace 内，且 inPage=true）→ 取消未发推
   {
     "ok": true,
     "contract": 1,
-    "version": "0.4.1",
+    "version": "0.5.0",
     "transport": "dryRun",
     "pending": 1,
+    "pendingNotices": 1,
     "presence": { "web": 1, "androidShell": 0 },
     "layers": { "events": true, "tool": true },
+    "storage": "ready",
     "lastPush": { "at": "2026-11-20T22:50:05+08:00", "ok": true, "kind": "approval" }
   }
   ```
@@ -457,8 +463,16 @@ t0+?      手机回到前台（grace 内，且 inPage=true）→ 取消未发推
 - 用途：对话粒度覆盖 turn-done；独立于全局 `/mobile/settings`。
 - body：`{ sessionId, turnDone: boolean | null }`；`null` 表示“跟随全局”。
 - 认证/限流同 settings；body ≤4KB，20/min/IP。
-- Host 通过 `ctx.sessions.get(sessionId)` 找到 Session，追加 `plugin:dsh-mobile-notify/turn-done` 插件记录；Session 不存在返回 404。
-- 成功：`200 { ok: true, sessionId, turnDone }`。设置写入 Session 日志并随 projection 广播，不重启插件。
+- Host 通过 `ctx.sessions.get(sessionId)` 确认会话存在，再写 `TurnDoneStore`（storage domain 的 `turn_done` 表；`null` 删除记录）；Session 不存在返回 404。
+- 成功：`200 { ok: true, sessionId, turnDone }`；durable 写失败返回 `503 storage_unavailable` 且内存值不变。不重启插件。
+
+### 7.10 `GET /mobile/notices`（本仓库扩展）
+
+- 用途：页面轮询待发送的模型通知；替代此前的 Session projection 通道。
+- 认证/限流同 presence；`Cache-Control: no-store`。
+- 返回：`{ "notices": [{ "sessionId": "...", "key": "notice-...", "title": "...", "body": "...", "createdAt": 1 }] }`。
+- 只列 `kind=notice`、带 sessionId 与标题、尚未 ack/推送/取消的记录；无 sessionId 或标题的 notice 不进页面（保持手机回退语义）。
+- Client 以 `key` 作为 pending interaction 的 `key`/`callId`，ack 后该记录从下一次轮询结果消失。
 
 ## 8. Server酱³ 适配器
 
@@ -601,18 +615,18 @@ scopen://<appPackage>?sessionId=<enc>&kind=<enc>[&requestId=<enc>]&sc.market=0&s
 - 主题：tool 行提供 `mobileNotifyTool` 标记服务；core 的 `layers().tool` 据此判断。工具行关闭时取消尚未完成的 notice，避免关闭后仍回退。
 - 参数：`title`（必填，≤60 字符）、`body`（可选，≤1000 字符，保留换行）。超出长度/空标题/非字符串直接返回工具错误。
 - 事件：由 core `queueNotice` 构造 `kind=notice`、`sessionId=exec.agent.session.id`（合法时；否则空字符串）、`callId=通知 key`、`noticeTitle`、`noticeBody`、`createdAt=clock.now()`、`oneShot=true`。
-- 入队：tool 行每次执行时解析 `mobileNotify` 服务并调用 `queueNotice`；core 先 `engine.begin(event)`，再向 Session 追加 `plugin:dsh-mobile-notify/notice` 插件记录（可用 `ctx.sessions.get` 找到 Session 时）；记录通过 `mobileNotify` projection 广播给页面，Client 以合成 pending interaction 显示同一个浮动卡/Web Notification，并 ack `kind=notice`。
-- 回退：`DecisionEngine` 在页面存在时等待 ack；无页面或 ack 失败时按 `graceMs` 推送 Server酱³；成功后由 `onNoticeEnd` 追加 `plugin:dsh-mobile-notify/clear` 清理 projection。
+- 入队：tool 行每次执行时解析 `mobileNotify` 服务并调用 `queueNotice`；core 只把事件交给 `engine.begin(event)`，不写 Session 日志。页面通过 `GET /mobile/notices` 轮询到它，Client 以合成 pending interaction 显示同一个浮动卡/Web Notification，并 ack `kind=notice`；ack/推送/取消后记录从决策引擎删除，轮询结果自然消失。
+- 回退：`DecisionEngine` 在页面存在时等待 ack；notice 用 `NOTICE_ACK_MS`（15 秒）覆盖一个 5 秒轮询周期，其他 kind 用 `graceMs`；无页面或宽限内无 ack 时推送 Server酱³。
 - 结果：工具只返回 `{ ok: true, queued: true }`；真正的送达/回退由决策流程异步完成，`health.lastPush` 记录最终结果。工具参数错误/入队重复直接返回工具错误。
 - 深链：当前会话合法时 `kind=notice`；没有会话时用 `fallbackUrl`；不传任意 URL。
 - 日志：只记录 kind/短 sessionId/Tag/状态码，不记录标题和正文。
 
 ### 8.7 按对话 turnDone
 
-- Session projection `mobileNotify` 同时保存 `turnDone: boolean | null`；`null` 跟随全局 `notify.turnDone`。
-- 对话标题栏 Client 按钮调用 `PUT /mobile/session-settings`，Host 追加 `plugin:dsh-mobile-notify/turn-done` 插件记录；projection 更新后按钮和 `turnDoneFor(session)` 同步。
+- 覆盖值存在 storage domain 的 `turn_done` 表：record `{ turnDone: boolean }`，缺失表示跟随全局 `notify.turnDone`。
+- 对话标题栏 Client 按钮调用 `PUT /mobile/session-settings`；Host 写 `TurnDoneStore`，随后 `/mobile/config` 的 `sessions` 携带覆盖值，Client 用 `SessionOverrides` 渲染按钮。
 - events 行的 `registerEventObservers` 的 `turnDone` 为谓词：`core.turnDoneFor(session) ?? core.config.notify.turnDone`；因此可对单个对话开启/关闭，且不影响其他对话。
-- 设置持久化在 Session 日志；插件重启/对话重开后由 projection 折叠恢复。
+- 设置持久化在 `${DSH_HOME}/storages`；插件重启/DSH 重启后 `TurnDoneStore.open()` 重新载入。旧日志里的 `plugin:dsh-mobile-notify/*` 记录不再读取，也不迁移。
 
 ### 8.8 dryRun 与测试
 
@@ -781,9 +795,10 @@ apply(ctx)
   3. 注册 locale（zh/en）
   4. 注入 window.__dshMobile（尽早；Shell 的 scopen 可能已在排队）
   5. 异步拉 /mobile/config（失败保留当前配置，首次用默认）；focus/visibility 与可见时每 60s 刷新
-  6. 订阅 ctx.uiSession.sessionStatus
-  7. 注册 shell.overlay 右下角浮动提醒卡 + plugins.bundle.config 配置卡（key=dsh-mobile-notify）
-  8. 发送首个 presence；启动可见时的 10s 心跳
+  6. 可见时每 5 秒拉 /mobile/notices，发布/回收模型的 pending 通知；隐藏时停止并回收
+  7. 订阅 ctx.uiSession.sessionStatus
+  8. 注册 shell.overlay 右下角浮动提醒卡 + plugins.bundle.config 配置卡（key=dsh-mobile-notify）
+  9. 发送首个 presence；启动可见时的 10s 心跳
 ```
 
 - 任何一步失败都不得让页面崩溃；记录 console/日志，继续可用的部分。
@@ -896,9 +911,10 @@ interface DshMobileBridge {
 |---|---|---|---|
 | 包名/行 | 逻辑名 `dsh-mobile` | 单包三行：core `dsh-mobile-notify`、events `dsh-mobile-notify/events`、tool `dsh-mobile-notify/tool` | 不影响协议；Shell 不依赖包名 |
 | `transport` | 只有 `serverchan3` | 增加 `dryRun`（默认，仅记录不发网络） | 便于首次安装/联调；生产切回 `serverchan3` |
-| `GET /mobile/config` | 无 | 新增客户端只读配置 + `layers`/事件开关 | additive；旧 Shell 不调用 |
+| `GET /mobile/config` | 无 | 新增客户端只读配置 + `layers`/事件开关 + per-session `sessions` 覆盖 | additive；旧 Shell 不调用 |
 | `GET/PUT /mobile/settings` | 无 | 插件页图形配置；SendKey 写 credentials；GET 带 `layers` | additive；仅浏览器配置卡使用 |
-| `PUT /mobile/session-settings` | 无 | 对话粒度 turnDone 覆盖；写 Session 插件记录 | additive；仅对话标题栏按钮使用 |
+| `PUT /mobile/session-settings` | 无 | 对话粒度 turnDone 覆盖；写插件自有 storage | additive；仅对话标题栏按钮使用 |
+| `GET /mobile/notices` | 无 | 模型通知轮询；替代 Session projection | additive；旧 Shell 不调用 |
 | 配置卡位置 | 无 | Plugins → 包 → Configuration | DSH 插件页扩展；不改变 Shell 协议 |
 | ack `callId` | 无 | 可选字段 | additive；旧 Host 可忽略；本 Host 优先用于关联 |
 | health 认证 | “loopback 或 DSH Cookie” | 一律 DSH Cookie + Origin | 更严格；不影响 Shell |
@@ -955,7 +971,8 @@ interface DshMobileBridge {
 | events 行过滤/turnDone/卸载取消 | events 单测 + fake core |
 | tool 行注册/参数校验/卸载取消 | tool 单测 + fake core/tools |
 | Client 层状态解析/`pendingKindAllowed` | 纯函数单测 |
-| Session 插件记录包布局 | `test/compatibility.test.ts` + DSH alpha.4 环境 import 冒烟 |
+| turnDone storage（hydrate/写失败/already-open/降级） | `test/storage.test.ts` |
+| 模型通知轮询与发布（解析/映射/去重） | `test/client.test.ts` + 路由单测 |
 | 三行 patch/exports/构建入口 | package 测试 + 构建冒烟 |
 | Server酱³ payload/detail/编码/重试 | 注入 fetch 的单测 + snapshot |
 | TAG 构建/覆盖/顺序/去重/空列表/字符与数量上限 | 纯函数单测 + 配置校验单测 |

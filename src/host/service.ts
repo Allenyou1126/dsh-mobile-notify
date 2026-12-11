@@ -3,8 +3,8 @@ import type { EffectiveConfig } from '../config.ts'
 import type { EventKind } from '../shared/tags.ts'
 import type { Clock } from './clock.ts'
 import type { DecisionEngine } from './decision.ts'
-import type { SessionAppendLike, SessionState, SessionStateStatus } from './session-state.ts'
-import type { NormalizedEvent } from './types.ts'
+import type { StorageStatus } from './storage.ts'
+import type { NormalizedEvent, SessionRef } from './types.ts'
 
 export const MOBILE_NOTIFY_SERVICE = 'mobileNotify'
 export const MOBILE_NOTIFY_EVENTS_SERVICE = 'mobileNotifyEvents'
@@ -18,7 +18,13 @@ export interface LayerStatus {
 export interface QueueNoticeInput {
   readonly title: string
   readonly body?: string
-  readonly session?: SessionAppendLike
+  readonly session?: SessionRef
+}
+
+/** The per-session turn-done store, narrowed to what this layer reads. */
+export interface TurnDoneOverrides {
+  get: (sessionId: string) => boolean | null
+  status: () => StorageStatus
 }
 
 /**
@@ -32,7 +38,7 @@ export interface MobileNotifyService {
   resolve(event: NormalizedEvent): void
   queueNotice(input: QueueNoticeInput): boolean
   turnDoneFor(session: unknown): boolean | null
-  sessionStateStatus(): SessionStateStatus
+  storageStatus(): StorageStatus
   layers(): LayerStatus
   cancelKinds(kinds: readonly EventKind[]): void
 }
@@ -41,7 +47,7 @@ export interface MobileNotifyServiceDeps {
   readonly config: EffectiveConfig
   readonly clock: Clock
   readonly engine: DecisionEngine
-  readonly sessionState: SessionState
+  readonly turnDone: TurnDoneOverrides
   readonly hasService: (name: string) => boolean
 }
 
@@ -64,6 +70,12 @@ export function createNoticeEvent(
   }
 }
 
+function sessionIdOf(session: unknown): string | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  const id = (session as { id?: unknown }).id
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
 export function createMobileNotifyService(deps: MobileNotifyServiceDeps): MobileNotifyService {
   return {
     contract: 1,
@@ -71,26 +83,16 @@ export function createMobileNotifyService(deps: MobileNotifyServiceDeps): Mobile
     begin: event => deps.engine.begin(event),
     resolve: event => { deps.engine.resolve(event) },
     queueNotice: (input) => {
-      const createdAt = deps.clock.now()
-      const event = createNoticeEvent(input, createdAt)
-      if (!deps.engine.begin(event)) return false
-      try {
-        if (input.session !== undefined) {
-          deps.sessionState.appendNotice(input.session, {
-            key: event.callId as string,
-            title: input.title,
-            ...(input.body === undefined ? {} : { body: input.body }),
-            createdAt,
-          })
-        }
-      } catch (error) {
-        deps.engine.resolve(event)
-        throw error
-      }
-      return true
+      const event = createNoticeEvent(input, deps.clock.now())
+      // The page learns about the notice by polling the plugin's own route, so
+      // queuing it in the decision engine is the whole write.
+      return deps.engine.begin(event)
     },
-    turnDoneFor: session => deps.sessionState.turnDoneFor(session),
-    sessionStateStatus: () => deps.sessionState.status(),
+    turnDoneFor: (session) => {
+      const sessionId = sessionIdOf(session)
+      return sessionId === undefined ? null : deps.turnDone.get(sessionId)
+    },
+    storageStatus: () => deps.turnDone.status(),
     layers: () => ({
       events: deps.hasService(MOBILE_NOTIFY_EVENTS_SERVICE),
       tool: deps.hasService(MOBILE_NOTIFY_TOOL_SERVICE),

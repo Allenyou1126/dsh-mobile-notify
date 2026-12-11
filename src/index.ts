@@ -9,11 +9,11 @@ import { createMobileNotifyService, MOBILE_NOTIFY_SERVICE } from './host/service
 import { SettingsService, configEditorOf } from './host/settings.ts'
 import { registerRoutes, type RouteWebServer } from './host/routes.ts'
 import { ServerChanTransport } from './host/serverchan3.ts'
-import { createSessionState, type SessionAppendLike } from './host/session-state.ts'
+import { TurnDoneStore, type TurnDoneDomainOpener } from './host/storage.ts'
 import type { LastPush, Logger } from './host/types.ts'
 
 export const name = 'dsh-mobile-notify'
-export const inject = ['webServer', 'sessions', 'sessionProjections']
+export const inject = ['webServer', 'sessions']
 
 export { Config }
 
@@ -23,6 +23,15 @@ export interface HostContext extends EventContext {
   effect: (callback: () => (() => void) | void, label?: string) => void
   fiber?: { entry?: unknown }
   provide: (name: string, value: unknown) => unknown
+}
+
+/** Resolve the storage form without hard-depending on its package types. */
+function storageOpenerOf(ctx: { get: (name: string) => unknown }): TurnDoneDomainOpener | undefined {
+  const candidate = ctx.get('storageDomain')
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  return typeof (candidate as { open?: unknown }).open === 'function'
+    ? candidate as unknown as TurnDoneDomainOpener
+    : undefined
 }
 
 /** Mount the Host half; invalid config fails the plugin load with an actionable error. */
@@ -51,7 +60,15 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
     clock,
     sendkey: () => readSendkey(credentialsOf(ctx)),
   })
-  const sessionState = createSessionState(ctx, ctx.logger)
+
+  // Per-session turn-done overrides live in the plugin's own storage domain;
+  // a missing storage service degrades to in-memory values.
+  const turnDone = new TurnDoneStore(storageOpenerOf(ctx), { logger: ctx.logger })
+  ctx.effect(() => {
+    void turnDone.open()
+    return () => turnDone.close()
+  }, 'dsh-mobile-notify: turn-done storage')
+
   const engine = new DecisionEngine({
     config,
     clock,
@@ -65,11 +82,6 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
         kind: event.kind,
       }
     },
-    onNoticeEnd: event => {
-      const session = ctx.sessions.get(event.sessionId)
-      if (session === undefined) return
-      sessionState.clearNotice(session as SessionAppendLike, event.callId ?? event.eventId)
-    },
   })
 
   // The capability layer other bundle rows (events/tool) consume. They resolve
@@ -78,7 +90,7 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
     config,
     clock,
     engine,
-    sessionState,
+    turnDone,
     hasService: name => ctx.get(name) !== undefined,
   })
   ctx.provide(MOBILE_NOTIFY_SERVICE, service)
@@ -92,16 +104,17 @@ export function apply(ctx: HostContext, input: PluginConfig): void {
         engine,
         logger: ctx.logger,
         clock,
-        version: '0.4.1',
+        version: '0.5.0',
         health,
         settings,
         sendTest: signal => transport.sendTest(signal),
         layers: () => service.layers(),
-        projectionStatus: () => sessionState.status(),
-        setSessionTurnDone: (sessionId, turnDone) => {
-          const session = ctx.sessions.get(sessionId)
-          if (session === undefined) return false
-          sessionState.setTurnDone(session as SessionAppendLike, turnDone)
+        turnDoneOverrides: () => turnDone.snapshot(),
+        notices: () => engine.pendingNotices(),
+        storageStatus: () => turnDone.status(),
+        setSessionTurnDone: async (sessionId, value) => {
+          if (ctx.sessions.get(sessionId) === undefined) return false
+          await turnDone.set(sessionId, value)
           return true
         },
       },

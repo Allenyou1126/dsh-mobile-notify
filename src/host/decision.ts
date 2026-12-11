@@ -7,6 +7,7 @@
  */
 import type { EffectiveConfig } from '../config.ts'
 import { shortId } from '../shared/text.ts'
+import { NOTICE_ACK_MS } from '../shared/timing.ts'
 import type { Clock, TimerHandle } from './clock.ts'
 import { PresenceStore } from './presence.ts'
 import type {
@@ -29,7 +30,6 @@ interface PendingRecord {
   graceTimer?: TimerHandle
   pushAbort?: AbortController
   pushResult?: PushResult
-  ended?: boolean
 }
 
 export interface DecisionDeps {
@@ -39,8 +39,6 @@ export interface DecisionDeps {
   readonly transport: Transport
   readonly logger: Logger
   readonly onPushResult?: (event: NormalizedEvent, result: PushResult) => void
-  /** A notice reached a final state; used to clear its Session projection. */
-  readonly onNoticeEnd?: (event: NormalizedEvent, outcome: 'suppressed' | 'pushed' | 'failed') => void
 }
 
 /** Stable correlation key for one pending event. */
@@ -65,6 +63,19 @@ export class DecisionEngine {
   /** Number of live records (approved/resolved records are removed). */
   public get pendingCount(): number {
     return this.records.size
+  }
+
+  /**
+   * Active model notices, oldest first. The Client learns about them by
+   * polling the plugin's own route, so a record leaves this list as soon as it
+   * is delivered in-page, pushed, or cancelled.
+   */
+  public pendingNotices(): readonly NormalizedEvent[] {
+    const notices: NormalizedEvent[] = []
+    for (const record of this.records.values()) {
+      if (record.event.kind === 'notice') notices.push(record.event)
+    }
+    return notices
   }
 
   /**
@@ -116,9 +127,6 @@ export class DecisionEngine {
 
   /** Release all timers and listeners. */
   public dispose(): void {
-    // A notice still waiting for its ack must clear its Session projection
-    // before the engine goes away; otherwise the Client republishes a phantom
-    // card on the next core restart.
     this.cancelWhere(() => true)
     this.unsubscribe()
   }
@@ -134,7 +142,6 @@ export class DecisionEngine {
       record.pushAbort?.abort()
       record.pushAbort = undefined
       record.state = 'resolved'
-      this.endNotice(record, 'suppressed')
       this.records.delete(record.baseKey)
     }
   }
@@ -186,10 +193,7 @@ export class DecisionEngine {
       return
     }
 
-    record.graceTimer = this.deps.clock.setTimeout(
-      () => this.onGraceTimeout(record),
-      config.notify.graceMs,
-    )
+    record.graceTimer = this.deps.clock.setTimeout(() => this.onGraceTimeout(record), this.graceMs(record))
   }
 
   private onGraceTimeout(record: PendingRecord): void {
@@ -245,19 +249,17 @@ export class DecisionEngine {
     record.state = 'suppressed'
     record.pushAbort?.abort()
     record.pushAbort = undefined
-    this.endNotice(record, 'suppressed')
     this.deps.logger.debug(`dsh-mobile-notify: suppressed ${shortId(record.event.sessionId)}:${record.event.kind}`)
     if (record.event.oneShot) this.delete(record.baseKey)
   }
 
-  private endNotice(record: PendingRecord, outcome: 'suppressed' | 'pushed' | 'failed'): void {
-    if (record.event.kind !== 'notice' || record.ended === true) return
-    record.ended = true
-    try {
-      this.deps.onNoticeEnd?.(record.event, outcome)
-    } catch (error) {
-      this.deps.logger.warn('dsh-mobile-notify: notice end callback failed', error)
-    }
+  /**
+   * A model notice reaches the page through a poll, so its ack window must
+   * cover at least one poll interval. Approvals, questions, and turn events
+   * arrive through the live Client status and keep the configured grace.
+   */
+  private graceMs(record: PendingRecord): number {
+    return record.event.kind === 'notice' ? Math.max(this.deps.config.notify.graceMs, NOTICE_ACK_MS) : this.deps.config.notify.graceMs
   }
 
   private push(record: PendingRecord): void {
@@ -283,7 +285,6 @@ export class DecisionEngine {
         } catch (error) {
           this.deps.logger.warn('dsh-mobile-notify: push result callback failed', error)
         }
-        this.endNotice(record, result.ok ? 'pushed' : 'failed')
         if (!result.ok) {
           this.deps.logger.warn(
             `dsh-mobile-notify: push failed for ${shortId(record.event.sessionId)}: ${result.error ?? 'unknown'}`,
@@ -296,7 +297,6 @@ export class DecisionEngine {
         record.pushAbort = undefined
         record.state = 'pushed'
         record.pushResult = { ok: false, dryRun: false, error: 'exception' }
-        this.endNotice(record, 'failed')
         this.deps.logger.warn('dsh-mobile-notify: push threw', error)
         if (record.event.oneShot) this.delete(record.baseKey)
       })

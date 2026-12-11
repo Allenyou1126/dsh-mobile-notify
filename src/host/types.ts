@@ -8,6 +8,11 @@ export interface Logger {
   error: (...args: unknown[]) => void
 }
 
+/** Minimal Session identity a model notice needs; the plugin never writes the Session log. */
+export interface SessionRef {
+  readonly id: string
+}
+
 export type Platform = 'web' | 'android-shell'
 export type Visibility = 'visible' | 'hidden'
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported'

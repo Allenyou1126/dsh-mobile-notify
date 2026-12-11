@@ -42,9 +42,10 @@ Host 使用 presence（页面可见/聚焦、Android Shell 前后台）和 Clien
 
 ## 要求
 
-- DeepSeek Harness `0.2.3-alpha.2`（`engines.dsh` 为 `^0.2.3-alpha.2`）。
+- DeepSeek Harness `0.2.3-alpha.4` 或 `0.3.0-alpha.1`（`engines.dsh` 为 `^0.2.3-alpha.4 || ^0.3.0-alpha.1`；0.3.0 已适配，0.2.3-alpha.4 保留声明）。
 - Node.js `^24.22.3 || >=26.13.1`（与 DSH 引擎要求一致）。
 - DSH Web profile。
+- 依赖：`@deepseek-ai/schemastery` 作为普通依赖随插件安装；`@deepseek-ai/dsh-tools` 声明为 peerDependency（同时保留 devDependency 供类型检查），运行时由 DSH profile 解析到正在运行的安装副本，因此工具定义不会被复制成第二份。
 - 0.2.2-rc.5 及更早版本不再受支持：0.2.3 移除了 `Connection.authenticatedUrl`/`requestRejection`，并把 `uiSession.sessionStatus` 移到独立的 Client 包。
 - 可选：
   - Server酱³ App 的 `sctp...` SendKey（用于手机回退）。
@@ -122,6 +123,8 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 - “构建完成后提醒我。”
 - “十分钟后如果还在跑，就通知我。”
 
+页面打开时，Client 每 5 秒向插件自己的 `GET /mobile/notices` 取一次待发送通知，并发布成该会话的 pending 提醒；Host 为此保留 15 秒的 ack 宽限（`src/shared/timing.ts` 的 `NOTICE_POLL_MS` / `NOTICE_ACK_MS`）。页面不可见、或宽限内没有 ack 时，仍按回退规则推 Server酱³。
+
 工具参数：
 
 | 参数 | 必填 | 说明 |
@@ -146,7 +149,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 默认使用配置卡里的全局 `notify.turnDone`。每个对话标题栏右侧有一个 **🔔 完成通知** 按钮：
 
 - 点击开启/关闭该对话的 turn-done 通知；
-- 开关值会作为 `plugin:dsh-mobile-notify/turn-done` 记录写入该 Session 日志，重启后保留；
+- 开关值保存在插件自己的 storage domain（`mobile_notify/turn_done`，落在 `${DSH_HOME}/storages`），不写入 Session 日志，重启 DSH 或重开对话后保留；storage 服务不可用时退化为进程内生效；
 - 未设置过的对话继续跟随全局 `turnDone`；
 - 只影响该对话的 turn-done，不影响审批/提问或 `mobile_notify`。
 
@@ -173,7 +176,7 @@ Server酱³ 的 `tags` 是 `|` 分隔的字符串；App 会按消息自动聚合
 
 ## 安全与隐私
 
-- `/mobile/presence`、`/mobile/ack`、`/mobile/health`、`/mobile/settings` 等接口使用 DSH Cookie + Origin 校验；`/mobile/bootstrap` 应放在 oauth2-proxy 后面，DSH 只监听 loopback。
+- `/mobile/presence`、`/mobile/ack`、`/mobile/notices`、`/mobile/health`、`/mobile/settings` 等接口使用 DSH Cookie + Origin 校验；`/mobile/bootstrap` 应放在 oauth2-proxy 后面，DSH 只监听 loopback。
 - SendKey 只存在 Host 的 DSH credentials；不会出现在 profile 配置、`/mobile/config`、`/mobile/settings` 响应、health、日志或通知中。
 - 推送默认只带摘要，按 `detail`/`privacy` 降级；`generic` 不包含会话名、原因或工具名。
 - `scopen` 只带会话标识和必要的请求字段，不携带 token/Cookie/任意 URL；薄壳只读白名单 extras。
@@ -181,13 +184,13 @@ Server酱³ 的 `tags` 是 `|` 分隔的字符串；App 会按消息自动聚合
 
 ## 限制
 
-- 本仓库不包含 Android Shell，也不实现 FCM、Mi Push SDK、轮询、SSE/长连接、前台服务或 Web Push。
+- 本仓库不包含 Android Shell，也不实现 FCM、Mi Push SDK、SSE/长连接、前台服务或 Web Push；模型通知的页内送达依赖 5 秒轮询，因此最迟约 5 秒出现。
 - 页面完全关闭后没有 Web Notification；若手机不在前台，由 Host 在 grace 超时后回退 Server酱³。
 - Server酱³ 的锁屏详情、Tag 过滤和阅读偏好由 App 控制，插件无法替用户设置。
 - `turnDone` 默认关闭；它没有浮动卡，只有成功显示 Web Notification 才抑制 Server酱³。
 - `turnDone` 不推子代理；无法可靠判定时保守不推。
 - turn-done 的按对话开关只覆盖该会话；“跟随全局”通过不设置该会话覆盖实现。
-- `mobile_notify` 走与审批/提问相同的 Web-first 决策；关闭 `dsh-mobile-notify-tool` 行后模型不再看到该工具。
+- `mobile_notify` 走与审批/提问相同的 Web-first 决策；关闭 `dsh-mobile-notify-tool` 行后模型不再看到该工具，Client 也不再轮询 `/mobile/notices`。
 - 关闭事件触发行后，审批/提问/turn 不再由本插件触发；Client 的自动浮动卡/系统通知与标题栏 turn 按钮也会按层关闭。模型工具仍可用。
 - Client 的层状态在页面 focus/visibility 恢复时刷新，最长约 60 秒；Host 侧行开关立即生效。
 - 当前阶段未做真实 HyperOS/MIUI 设备、MiPush 和 `scopen` 关联启动的端到端验证；`dryRun` 与 Web 侧已验证。
@@ -210,4 +213,4 @@ npm test
 
 ## 状态
 
-`0.4.1`，M1 Host + M2 Client + M2.5 安装/图形配置 + `mobile_notify` Web-first 主动推送 + 按对话 turnDone 开关已实现，并拆成通知能力/事件触发/模型工具三行独立启停；120 项单元测试和构建通过。真机与 HyperOS 的 Server酱³、MiPush、`scopen` 拉起仍需实机验证。
+`0.5.0`，适配 DSH 0.3.0-alpha.1：不再使用 DSH 的实验性 Session 插件记录，per-session turnDone 改存插件自己的 storage domain，模型通知改由插件路由 + Client 轮询送达页面；`defineTool` 按官方示例保留，依赖通过 peer/普通依赖声明。通知能力/事件触发/模型工具三行独立启停不变；134 项单元测试和构建通过。真机与 HyperOS 的 Server酱³、MiPush、`scopen` 拉起仍需实机验证。

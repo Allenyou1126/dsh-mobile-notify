@@ -2,7 +2,7 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { cleanMultiline, cleanText } from '../shared/text.ts'
 import type { MobileNotifyService } from './service.ts'
-import type { SessionAppendLike } from './session-state.ts'
+import type { SessionRef } from './types.ts'
 
 const TITLE_MAX = 60
 const BODY_MAX = 1000
@@ -39,14 +39,13 @@ function optionalBody(value: unknown): string | undefined {
   return cleanMultiline(value, BODY_MAX)
 }
 
-function callingSession(agent: unknown): SessionAppendLike | undefined {
+function callingSession(agent: unknown): SessionRef | undefined {
   if (typeof agent !== 'object' || agent === null) return undefined
   const session = (agent as { session?: unknown }).session
   if (typeof session !== 'object' || session === null) return undefined
-  const candidate = session as { id?: unknown; append?: unknown }
+  const candidate = session as { id?: unknown }
   if (typeof candidate.id !== 'string' || !SESSION_ID_PATTERN.test(candidate.id)) return undefined
-  if (typeof candidate.append !== 'function') return undefined
-  return candidate as unknown as SessionAppendLike
+  return { id: candidate.id }
 }
 
 /** Build one model notification definition; shared with tests. */

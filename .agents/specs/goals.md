@@ -205,7 +205,7 @@ dsh-mobile-notify/
 
 | 项 | 约束 |
 |---|---|
-| DSH | `0.2.3-alpha.2`；`engines.dsh` 为 `^0.2.3-alpha.2`；升版需回归 Client API |
+| DSH | `0.3.0-alpha.1`（兼容 `0.2.3-alpha.4`）；`engines.dsh` 为 `^0.2.3-alpha.4 || ^0.3.0-alpha.1`；升版需回归 Client API |
 | Node | `^24.22.3 || >=26.13.1`（与 DSH 运行时一致） |
 | 部署 | `publicBase` 必须是 `https://dsh.allenyou.top/`；DSH 只绑 loopback |
 | 代理 | `/mobile/*` 必须经过现有 oauth2-proxy；尤其是 `/mobile/bootstrap` |
@@ -234,7 +234,7 @@ dsh-mobile-notify/
 
 **总预算**：本仓库约 2 周（不含 Shell 仓库的 M3 工作），与 DECISION“总计 2–3 周”一致。不要为了提前演示跳过 M1 的决策状态机测试；它是唯一容易悄悄错的逻辑。
 
-**实现状态（2026-12-06）**：M1/M2/M2.5 代码与历史安装已落地；0.4.0 将 Host 拆成 core/events/tool 三行，core 提供 `mobileNotify` 服务；0.4.1 修复 DSH 0.2.3-alpha.4 的 `appendPluginRecord` 包迁移（`dsh-session-store`），Host 入口运行时兼容两种布局，避免 core 行 inactive 导致配置卡不显示。120 项单测与构建通过；真实 profile 三行启停/配置卡显示待重启确认。目标 profile 历史上已移除 `dsh-web-ui-notify`；M3 真机验证、M4 连续使用仍未执行。
+**实现状态（2026-12-11）**：M1/M2/M2.5 代码与历史安装已落地；0.4.0 将 Host 拆成 core/events/tool 三行，core 提供 `mobileNotify` 服务。0.5.0 适配 DSH 0.3.0-alpha.1：按 DSH 规范不再使用实验性 Session 插件记录与 `mobileNotify` projection，per-session turnDone 改存插件自有 storage domain（`mobile_notify/turn_done`），模型通知改由 `GET /mobile/notices` + Client 5 秒轮询送达；`defineTool` 保留，`@deepseek-ai/dsh-tools` 以 peer+dev 声明、`@deepseek-ai/schemastery` 作为普通依赖。134 项单测与构建通过；真实 profile 三行启停/配置卡/通知与 turnDone 待重启确认。目标 profile 历史上已移除 `dsh-web-ui-notify`；M3 真机验证、M4 连续使用仍未执行。
 
 ## 7. 验收清单
 
@@ -335,7 +335,7 @@ dsh-mobile-notify/
 | Web ack 竞态/超时 | 已弹桌面仍推手机，或反之 | grace 4s；宁可多推不漏；日志可查；单测覆盖竞态 |
 | 多标签/多端重复 | 重复通知 | 客户端 key 去重 + Host 任一端 delivered 抑制 + 单飞 |
 | 手机前后台判定滞后 | 后台误判前台漏推 | `onPause` 主动上报 + 15s TTL；TTL 过期按后台处理 |
-| DSH 升级改 `uiSession.sessionStatus`/事件 | 插件失效 | `engines.dsh` 锁 `^0.2.3-alpha.2`；feature detect；降级为 Host-only + 页内提示 |
+| DSH 升级改 `uiSession.sessionStatus`/事件 | 插件失效 | `engines.dsh` 声明 `^0.2.3-alpha.4 || ^0.3.0-alpha.1`；窄结构接口 + feature detect；降级为 Host-only + 页内提示 |
 | 浏览器通知权限默认拒绝 | Web 通知不弹 | 配置卡引导 + ack false 回退；浮动提醒卡仍在 |
 | 第三方看到审批摘要 | 隐私泄露 | `detail` 降级；不发代码/完整参数；锁屏详情由 Server酱³ 控制 |
 | 摘要含 Markdown 特殊字符 | Server酱³ 排版/链接损坏 | 值去换行/控制字符并截断；链接固定标签、单行、percent-encode |

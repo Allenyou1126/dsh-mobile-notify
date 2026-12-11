@@ -13,6 +13,8 @@ import {
 import { dictionaries, NS, type Translate } from './locale.ts'
 import { parseClientConfig, pendingKindAllowed } from './config.ts'
 import { postJson, putJson, requestJson } from './http.ts'
+import { noticeItem, parseNoticeResponse, type NoticeView } from './notices.ts'
+import { SessionOverrides } from './session-store.ts'
 import { TurnTracker } from './turn.ts'
 import {
   buildPresencePayload,
@@ -35,6 +37,7 @@ import type {
 } from './types.ts'
 import { DEFAULT_CLIENT_CONFIG } from './types.ts'
 import { cleanText, shortId } from '../shared/text.ts'
+import { NOTICE_POLL_MS } from '../shared/timing.ts'
 
 export const name = 'dsh-mobile-notify'
 export const inject = ['sessions', 'slots', 'locale', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace']
@@ -175,63 +178,97 @@ export function apply(ctx: ClientContext): void {
   let previousBridge: DshMobileBridge | undefined
   const publishedNotices = new Map<string, { key: string; dispose: () => void }>()
   const publishNotice = ctx.uiSession.registerPendingInteraction?.(() => 0)
+  const overrides = new SessionOverrides()
+  let noticePoll: ReturnType<typeof setInterval> | undefined
+  let noticesInflight = false
+  let noticesDirty = false
+  let noticesErrorLogged = false
 
   if (shell?.contract !== undefined && shell.contract > 1) {
     // Forward-compatible: the v1 fields we use are still additive.
     console.debug(`dsh-mobile-notify: shell contract ${shell.contract} > 1; using v1 behavior`)
   }
 
-  function syncNotices(): void {
+  function disposePublishedNotices(): void {
+    for (const record of publishedNotices.values()) record.dispose()
+    publishedNotices.clear()
+  }
+
+  function applyNotices(views: readonly NoticeView[]): void {
     if (!config.toolLayer) {
-      for (const record of publishedNotices.values()) record.dispose()
-      publishedNotices.clear()
+      disposePublishedNotices()
       return
     }
     if (publishNotice === undefined) return
-    try {
-      const snapshot = ctx.sessions.list.getSnapshot()
-      const seen = new Set<string>()
-      for (const sessionId of snapshot.ids) {
-        const projected = snapshot.projectionsBySession?.[sessionId]?.values?.['mobileNotify']
-        if (typeof projected !== 'object' || projected === null) continue
-        const state = projected as { notice?: unknown }
-        if (typeof state.notice !== 'object' || state.notice === null) continue
-        const notice = state.notice as {
-          key?: unknown
-          title?: unknown
-          body?: unknown
-          createdAt?: unknown
-        }
-        if (typeof notice.key !== 'string' || notice.key === '') continue
-        if (typeof notice.title !== 'string' || notice.title === '') continue
-        const createdAt = typeof notice.createdAt === 'number' ? notice.createdAt : Date.now()
-        seen.add(sessionId)
-        const current = publishedNotices.get(sessionId)
-        if (current?.key === notice.key) continue
-        current?.dispose()
-        try {
-          const dispose = publishNotice({
-            key: notice.key,
-            kind: 'notice',
-            sessionId,
-            callId: notice.key,
-            noticeTitle: notice.title,
-            ...(typeof notice.body === 'string' && notice.body !== '' ? { noticeBody: notice.body } : {}),
-            createdAt,
-          }, async () => {})
-          publishedNotices.set(sessionId, { key: notice.key, dispose })
-        } catch (error) {
-          console.debug('dsh-mobile-notify: notice publication failed', error)
-        }
+    const seen = new Set<string>()
+    for (const view of views) {
+      const trackedKey = `${view.sessionId}:${view.key}`
+      seen.add(trackedKey)
+      if (publishedNotices.has(trackedKey)) continue
+      const item = noticeItem(view, sessionLabel(ctx, view.sessionId))
+      try {
+        const dispose = publishNotice({
+          key: view.key,
+          kind: 'notice',
+          sessionId: view.sessionId,
+          callId: view.key,
+          noticeTitle: item.noticeTitle ?? view.title,
+          ...(item.noticeBody === undefined ? {} : { noticeBody: item.noticeBody }),
+          createdAt: view.createdAt,
+        }, async () => {})
+        publishedNotices.set(trackedKey, { key: view.key, dispose })
+      } catch (error) {
+        console.debug('dsh-mobile-notify: notice publication failed', error)
       }
-      for (const [sessionId, record] of publishedNotices) {
-        if (seen.has(sessionId)) continue
-        record.dispose()
-        publishedNotices.delete(sessionId)
-      }
-    } catch (error) {
-      console.debug('dsh-mobile-notify: notice projection scan failed', error)
     }
+    for (const [trackedKey, record] of publishedNotices) {
+      if (seen.has(trackedKey)) continue
+      record.dispose()
+      publishedNotices.delete(trackedKey)
+    }
+  }
+
+  async function refreshNotices(): Promise<void> {
+    if (!active) return
+    if (!config.toolLayer) {
+      disposePublishedNotices()
+      return
+    }
+    if (noticesInflight) {
+      noticesDirty = true
+      return
+    }
+    noticesInflight = true
+    try {
+      do {
+        noticesDirty = false
+        try {
+          const response = await requestJson('/mobile/notices', { headers: { accept: 'application/json' } }, 3000)
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          applyNotices(parseNoticeResponse(await response.json()))
+          noticesErrorLogged = false
+        } catch (error) {
+          if (!noticesErrorLogged) {
+            noticesErrorLogged = true
+            console.debug('dsh-mobile-notify: notice poll failed; keeping the last published set', error)
+          }
+        }
+      } while (noticesDirty && active)
+    } finally {
+      noticesInflight = false
+    }
+  }
+
+  function startNoticePoll(): void {
+    if (noticePoll !== undefined) return
+    noticePoll = setInterval(() => { void refreshNotices() }, NOTICE_POLL_MS)
+    ;(noticePoll as ReturnType<typeof setInterval> & { unref?: () => void }).unref?.()
+  }
+
+  function stopNoticePoll(): void {
+    if (noticePoll === undefined) return
+    clearInterval(noticePoll)
+    noticePoll = undefined
   }
 
   function currentEnvironment(): PresenceEnvironment {
@@ -264,11 +301,12 @@ export function apply(ctx: ClientContext): void {
 
   function applyConfig(next: ClientConfig): void {
     config = next
+    overrides.replaceAll(config.sessions)
     if (!config.eventsLayer) turns.clear()
     for (const [key, record] of [...tracked]) {
       if (!pendingKindAllowed(record.item.kind, config)) removeTracked(key)
     }
-    syncNotices()
+    void refreshNotices()
     updateBanner()
     scan()
   }
@@ -317,10 +355,13 @@ export function apply(ctx: ClientContext): void {
     if (currentEnvironment().visibility === 'visible') {
       startHeartbeat()
       startConfigRefresh()
+      startNoticePoll()
     }
     else {
       stopHeartbeat()
       stopConfigRefresh()
+      stopNoticePoll()
+      disposePublishedNotices()
       failPendingInPage()
     }
   }
@@ -358,6 +399,8 @@ export function apply(ctx: ClientContext): void {
     if (!active) return
     failPendingInPage()
     stopHeartbeat()
+    stopNoticePoll()
+    disposePublishedNotices()
     try {
       const body = buildPresencePayload(clientId, platform, {
         visibility: 'hidden',
@@ -381,12 +424,14 @@ export function apply(ctx: ClientContext): void {
     if (currentEnvironment().visibility === 'visible') {
       scan()
       void refreshConfig()
+      void refreshNotices()
     }
   }
 
   function onFocus(): void {
     sendPresence()
     void refreshConfig()
+    void refreshNotices()
   }
 
   function onBlur(): void {
@@ -673,6 +718,7 @@ export function apply(ctx: ClientContext): void {
       try {
         const response = await putJson('/mobile/session-settings', { sessionId, turnDone: next }, 5000)
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        overrides.set(sessionId, next)
       } catch (error) {
         console.debug('dsh-mobile-notify: per-session turn toggle failed', error)
         bannerStore.showNotice(t('header.turnFailed'))
@@ -752,8 +798,7 @@ export function apply(ctx: ClientContext): void {
       currentSessionId,
       t,
       getConfig: () => config,
-      subscribe: ctx.sessions.list.subscribe,
-      getSnapshot: ctx.sessions.list.getSnapshot,
+      overrides,
       onToggle: toggleTurnDone,
     })
 
@@ -804,18 +849,9 @@ export function apply(ctx: ClientContext): void {
   installBridge()
   registerSlots()
 
-  ctx.effect(() => {
-    const dispose = ctx.sessions.list.subscribe(() => syncNotices())
-    syncNotices()
-    return () => {
-      dispose()
-      for (const record of publishedNotices.values()) record.dispose()
-      publishedNotices.clear()
-    }
-  }, 'dsh-mobile-notify: notice projection')
-
   unsubscribeStatus = ctx.uiSession.sessionStatus.subscribe(() => scan())
   scan()
+  void refreshNotices()
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibility)
@@ -833,6 +869,8 @@ export function apply(ctx: ClientContext): void {
     active = false
     stopHeartbeat()
     stopConfigRefresh()
+    stopNoticePoll()
+    disposePublishedNotices()
     unsubscribeStatus?.()
     unsubscribeStatus = undefined
     if (typeof document !== 'undefined') {

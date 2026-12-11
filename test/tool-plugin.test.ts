@@ -30,7 +30,7 @@ function makeContext(options: { withTools?: boolean } = {}): Fake {
       return true
     },
     turnDoneFor: () => null,
-    sessionStateStatus: () => 'ready',
+    storageStatus: () => 'ready',
     layers: () => ({ events: false, tool: true }),
     cancelKinds: (kinds) => { cancelled.push([...kinds]) },
   }

@@ -38,7 +38,7 @@ function makeContext(options: {
     resolve: (event) => { resolved.push(event) },
     queueNotice: () => true,
     turnDoneFor: () => options.turnDone ?? null,
-    sessionStateStatus: () => 'ready',
+    storageStatus: () => 'ready',
     layers: () => ({ events: true, tool: false }),
     cancelKinds: (kinds) => { cancelled.push([...kinds]) },
   }

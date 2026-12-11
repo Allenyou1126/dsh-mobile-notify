@@ -1,34 +1,34 @@
 # 技术选型
 
 > 状态：**已定（2026-11-20；2026-12-05 补充三行拆分）**。本文的选择是实现依据；与 [DECISION.md](../../../DECISION.md) 冲突时以 DECISION 为准，与本目录其它文档冲突时以本文为准并回头修正。
-> 目标 DSH：`0.2.3-alpha.2`；Node：`^24.22.3 || >=26.13.1`；包名/Client bundle id：`dsh-mobile-notify`。
+> 目标 DSH：`0.3.0-alpha.1`（兼容声明含 `0.2.3-alpha.4`）；Node：`^24.22.3 || >=26.13.1`；包名/Client bundle id：`dsh-mobile-notify`。
 
 ## 1. 结论表
 
 | 维度 | 选择 | 一句话理由 |
 |---|---|---|
 | 语言 | TypeScript 5.x，`strict` | DSH 的事件/客户端 API 类型复杂；编译期发现漂移 |
-| 运行时 | Node `^24.22.3 || >=26.13.1`（Host）；浏览器 ES2022（Client） | 与 DSH `0.2.3-alpha.2` 的引擎要求一致 |
+| 运行时 | Node `^24.22.3 || >=26.13.1`（Host）；浏览器 ES2022（Client） | 与 DSH `0.3.0-alpha.1` 的引擎要求一致 |
 | 插件框架 | DSH 原生 Cordis 插件（Host `apply/Config`） | 不引入第二套生命周期；effect 自动释放 |
 | 包形态 | **单包三行 + 双面**：一个 `package.json` 声明 `dsh.bundle` + `dsh.client`，core 用包根，events/tool 用子路径 exports | 一次安装、一份 Client；三行可独立启停；子路径行不会被识别为 Client row |
 | 服务协作 | Cordis `ctx.provide('mobileNotify')` + events/tool `inject` | core 关闭时依赖行保持 pending；无需额外 IPC |
-| 配置校验 | `@deepseek-ai/schemastery`（DSH 自带） | DSH 官方 Config 形态；加载时失败、可操作 |
-| 模型工具 | tool 行 + `@deepseek-ai/dsh-tools` 的 `defineTool`（DSH 自带） | 工具行独立启停；参数/输出 schema 走 DSH 官方管线；运行时不打包 |
-| HTTP 服务 | DSH `ctx.webServer.register` + Node `IncomingMessage/ServerResponse` | 不引入 Express/Koa；只由 core 注册 8 个精确路由 |
+| 配置校验 | `@deepseek-ai/schemastery`（普通 dependencies） | DSH 官方 Config 形态（Standard Schema）；随插件安装，跨版本兼容 |
+| 模型工具 | tool 行 + `@deepseek-ai/dsh-tools` 的 `defineTool` | 官方示例写法；peerDependency + devDependency，由 profile 解析到运行中安装的副本 |
+| HTTP 服务 | DSH `ctx.webServer.register` + Node `IncomingMessage/ServerResponse` | 不引入 Express/Koa；只由 core 注册 9 个精确路由 |
 | 认证 | DSH 浏览器 Cookie + Origin；路由声明 `auth: 'required'`，由 `webServer` 在 handler 前准入 | 不引入 deviceToken/配对；复用现有 oauth2 会话 |
 | 外发 HTTP | Node 内置 `fetch` + `AbortSignal.timeout` | 零第三方依赖；足够处理一次 JSON POST |
-| 客户端 UI | React 18（DSH 前端模块表提供）+ DSH 插槽 | 官方扩展点；主题/语言/插件页配置卡一致 |
+| 客户端 UI | React 19（DSH 前端模块表提供）+ DSH 插槽 | 官方扩展点；主题/语言/插件页配置卡一致 |
 | 客户端通知 | `Notification` API（页面存活期） | 没有 Service Worker/Web Push；页面关闭后由 Host 回退 |
 | 构建 | esbuild + `tsc --noEmit` | Host ESM、Client CJS `__ModuleLoader__` 手写包装，esbuild 最直接 |
 | 测试 | Node 内置 `node:test` + `node:assert/strict` | 零测试框架依赖；Node 24 可直接跑 `.ts` |
 | 包管理器 | pnpm | DSH profile 使用 pnpm；本地插件安装一致 |
-| 状态 | pending/presence/ack 内存；按对话设置写 Session 插件记录 | pending 可从 DSH 重建；turnDone 覆盖可跨重启保留 |
-| 会话状态 | `ctx.sessionProjections` + `appendPluginRecord` | 通知与按对话设置通过既有 control stream 广播，不新增轮询/长连接 |
+| 状态 | pending/presence/ack 内存；按对话设置写插件自有 storage domain | pending 可从决策引擎重建；turnDone 覆盖可跨重启保留 |
+| 会话状态 | `ctx.storageDomain` 的 `mobile_notify/turn_done`；模型通知由 `GET /mobile/notices` 轮询 | DSH 文档保留 `appendPluginRecord` 给实验包；自持数据用 storage，通知页内送达用 5 秒轮询 |
 | 回退通道 | Server酱³ App（`serverchan3`；联调用 `dryRun`） | 个人环境唯一“无 GMS、无长连接、可深链”的组合 |
 | Server酱³ 分组 | 低基数 TAG：namespace + 每类事件 + extra | 利用 App 的 Tag 过滤/阅读偏好；避免动态 Tag 膨胀 |
 | 明确不实现 | FCM / Mi Push / WorkManager / SSE / FGS / Web Push / deviceToken / 第三方 relay | 见 §12 被否方案 |
-| 类型来源 | 本机安装的 DSH `0.2.3-alpha.2`（devDependencies 或离线 link farm） | 不凭记忆写 API；不把 DSH 类型 vendor 进仓库 |
-| DSH 兼容 | `engines.dsh: ^0.2.3-alpha.2` | 客户端 API 在预发布之间会变；升版必须回归 |
+| 类型来源 | 本机安装的 DSH `0.3.0-alpha.1`（devDependencies，npm 自动装 peer 类型包） | 不凭记忆写 API；不把 DSH 类型 vendor 进仓库 |
+| DSH 兼容 | `engines.dsh: ^0.2.3-alpha.4 \|\| ^0.3.0-alpha.1` | 客户端 API 在预发布之间会变；升版必须回归 |
 | 分发 | 本地 `dsh plugin`/Plugin Manager 安装；`private: true` | 自用、不上架、不发布 npm |
 | 许可 | 私有自用；复用旧插件代码保留 BSD-3-Clause 声明 | 不把第三方代码洗成自有 |
 
@@ -97,7 +97,7 @@
       ]
     }
   },
-  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "^0.2.3-alpha.2" }
+  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "^0.2.3-alpha.4 || ^0.3.0-alpha.1" }
 }
 ```
 
@@ -262,8 +262,8 @@ await build({
 
 > **实现修订（2026-11-20，2026-11-21 更新）**：v1 代码在 DSH 边界使用窄结构接口（Host `HostContext` / Client `ClientContext`），不 import 完整 DSH 类型包；只保留 `@deepseek-ai/schemastery`、`@deepseek-ai/dsh-tools` 与 React 类型为开发依赖。`dsh-tools` 仅用于 `defineTool` 的参数/输出 schema 与类型；它在运行期由 DSH 提供，不打进 bundle。这样构建/测试不依赖 pnpm 类型农场，但**升级 DSH 时必须按本节核对文档/源码并补回归**。
 
-- 类型检查针对**本机安装的 DSH `0.2.3-alpha.2`**，不针对记忆或旧版本。
-- 首选：`devDependencies` 精确锁 `0.2.3-alpha.2` 的 DSH 类型包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-tools`；Client 仍用窄结构接口，不 import 完整类型包）。
+- 类型检查针对**本机安装的 DSH `0.3.0-alpha.1`**，不针对记忆或旧版本。
+- 首选：`devDependencies` 锁 `0.3.0-alpha.1` 的 `@deepseek-ai/dsh-tools`（其 peer 由 npm 自动安装，提供 `defineTool`/`ToolDefinition` 类型；Client 仍用窄结构接口，不 import 完整类型包）。
 - 离线/本机包不在 npm 时：`scripts/link-types.mjs` 从 `DSH_INSTALL_DIR` / `which dsh` 的安装目录建立 `node_modules/@deepseek-ai` 符号链接农场（参考 `dsh-web-ui-notify` 的做法）；`tsconfig` 开 `preserveSymlinks`。脚本必须可重复执行、只改符号链接，不删除真实目录。
 - **不 vendor DSH 类型**：版本一变就会假通过；宁可 typecheck 失败。
 
@@ -304,9 +304,11 @@ await build({
 
 ## 7. 依赖策略
 
-- **零第三方运行时依赖**：`dependencies` 为空。
-- 允许使用 DSH 宿主提供的运行时包：`@deepseek-ai/schemastery`（Config）、`@deepseek-ai/dsh-tools`（`defineTool`）、`@deepseek-ai/dsh-session`（`appendPluginRecord`）、React 及 DSH Client 模块（由前端模块表提供）。它们不打进 bundle。
-- 开发依赖仅：`typescript`、`esbuild`、`@types/node`、`@types/react`、`@deepseek-ai/dsh-tools`/`@deepseek-ai/dsh-session`（类型/测试），以及 §5.3 的类型包。
+- **运行时依赖只有 `@deepseek-ai/schemastery`**（`dependencies`，Standard Schema 工具库，随插件安装）。
+- 需要与宿主共享实例的 DSH 包放 `peerDependencies` + `devDependencies`：当前只有 `@deepseek-ai/dsh-tools`（`defineTool`）。DSH profile 的解析拦截会按 peer 声明路由到运行中安装的副本，不会产生第二份 ToolsService。
+- 不再依赖 `@deepseek-ai/dsh-session` / `dsh-session-store`：插件不读写 Session 日志。
+- React 及 DSH Client 模块由前端模块表提供，不进 bundle。
+- 开发依赖仅：`typescript`、`esbuild`、`@types/node`、`@types/react`、`@deepseek-ai/dsh-tools`（类型/测试）。
 - 不引入：`zod`（手写 2KB 级校验足够）、`axios`、`express`、`ws`、`pino`、`dotenv`、`date-fns`、`nanoid`（`crypto.randomUUID`）、`lodash`。
 - 不依赖 Server酱³ SDK：官方只有 HTTP API；自己封一个 100 行适配器更可控。
 - 不用 `npm`/`yarn`：仓库/profile 都用 pnpm；提交 `pnpm-lock.yaml`（代码开始后）。
@@ -352,7 +354,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 
 - DSH 升级：先改 `engines.dsh` 并跑 `pnpm check` + 手工验收；Client API 变化可能导致只读字段/插槽失效。0.2.3 起 `uiSession.sessionStatus` 改由独立 Client 包提供，已加入 `dsh.client.inject` 与模块 inject。
 - 插件 0.4.0 升级：bundle patch 新增 events/tool 两行；原 core 行与配置保留。`notify.modelTool` 被忽略，下一次保存移除；用 tool 行开关控制模型工具。
-- 插件 0.4.1 修复：DSH 0.2.3-alpha.4 把 `appendPluginRecord` 从 `dsh-session` 移到 `dsh-session-store`；`src/host/session-record.ts` 在运行时按 `dsh-session-store` → `dsh-session` 顺序解析，保持 alpha.2/alpha.4 双兼容，避免 Host 入口 import 失败导致 core 行 inactive。
+- 插件 0.5.0（DSH 0.3.0-alpha.1）：按 DSH 规范去掉 `appendPluginRecord`/`mobileNotify` projection；turnDone 改存插件自有 storage domain（`mobile_notify/turn_done`），通知改由 `GET /mobile/notices` + Client 5 秒轮询送达；`@deepseek-ai/dsh-tools` 改为 peer+dev，`@deepseek-ai/schemastery` 改为 dependencies。
 - 插件回滚：停用本插件、重新启用 `dsh-web-ui-notify`（或什么都不用）；本插件不持久化数据，无需迁移。
 - 配置泄漏/换 SendKey：只改 Host 配置并重启；已发出的历史推送无法撤回。
 
@@ -378,7 +380,7 @@ dsh plugin --profile <profile> add /absolute/path/to/dsh-mobile-notify
 
 | 组件 | 版本/假设 | 失败时 |
 |---|---|---|
-| DSH | `0.2.3-alpha.2` | `engines.dsh` 阻止安装/激活；升级后回归 `uiSession.sessionStatus`、slot、webServer 路由准入 |
+| DSH | `0.3.0-alpha.1`（兼容 `0.2.3-alpha.4`） | `engines.dsh` 阻止安装/激活；升级后回归 `uiSession.sessionStatus`、slot、webServer 路由准入、storage domain |
 | Node | `^24.22.3 || >=26.13.1` | 启动前检查；低版本直接报错 |
 | Android Shell | `0.1.x`，契约 v1 | 页面仍可加载；`window.__dshMobile` 缺失时 Shell 只打开首页；不崩 |
 | Server酱³ App | 1.1.7+（`scopen` 支持） | 无凭据/上游失败时只写日志，Web 路径不受影响 |

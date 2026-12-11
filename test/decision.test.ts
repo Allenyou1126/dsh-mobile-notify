@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DecisionEngine } from '../src/host/decision.ts'
 import { PresenceStore } from '../src/host/presence.ts'
+import { NOTICE_ACK_MS } from '../src/shared/timing.ts'
 import type { NormalizedEvent, PresenceInput } from '../src/host/types.ts'
 import { FakeClock, RecordingTransport, makeAck, makeConfig, makeEvent, quietLogger } from './helpers.ts'
 
@@ -17,10 +18,7 @@ function presence(overrides: Partial<PresenceInput> = {}): PresenceInput {
   }
 }
 
-function harness(
-  overrides: Parameters<typeof makeConfig>[0] = {},
-  onNoticeEnd?: (event: NormalizedEvent, outcome: 'suppressed' | 'pushed' | 'failed') => void,
-) {
+function harness(overrides: Parameters<typeof makeConfig>[0] = {}) {
   const clock = new FakeClock()
   const config = makeConfig(overrides)
   const presenceStore = new PresenceStore(clock)
@@ -31,7 +29,6 @@ function harness(
     presence: presenceStore,
     transport,
     logger: quietLogger,
-    ...(onNoticeEnd === undefined ? {} : { onNoticeEnd }),
   })
   return { clock, config, presenceStore, transport, engine }
 }
@@ -221,35 +218,61 @@ test('one-shot turn events are removed after delivery', async () => {
 })
 
 test('model notices use the web-first ack flow and clear when delivered', async () => {
-  const ends: string[] = []
-  const { clock, presenceStore, engine, transport } = harness({}, (event, outcome) => {
-    ends.push(`${event.kind}:${outcome}`)
-  })
+  const { clock, presenceStore, engine, transport } = harness()
   presenceStore.update(presence())
   engine.begin(makeEvent({ kind: 'notice', callId: 'notice-1', oneShot: true, noticeTitle: 'Build done' }))
   clock.advance(1500)
   await flush()
   assert.equal(transport.sent.length, 0)
   engine.onAck(makeAck({ kind: 'notice', key: 'notice-1', callId: 'notice-1', via: 'in-page' }))
-  clock.advance(4000)
+  clock.advance(NOTICE_ACK_MS)
   await flush()
   assert.equal(transport.sent.length, 0)
   assert.equal(engine.pendingCount, 0)
-  assert.deepEqual(ends, ['notice:suppressed'])
+  engine.dispose()
+})
+
+test('model notices wait for the client poll window before falling back', async () => {
+  const { clock, presenceStore, engine, transport } = harness()
+  presenceStore.update(presence())
+  engine.begin(makeEvent({ kind: 'notice', callId: 'notice-wait', oneShot: true, noticeTitle: 'Build done' }))
+  clock.advance(1500)
+  await flush()
+  assert.equal(transport.sent.length, 0)
+  // The generic grace window is not enough: the page learns about a notice by polling.
+  clock.advance(4000)
+  await flush()
+  assert.equal(transport.sent.length, 0)
+  clock.advance(NOTICE_ACK_MS - 4000 - 1)
+  await flush()
+  assert.equal(transport.sent.length, 0)
+  clock.advance(1)
+  await flush()
+  assert.equal(transport.sent.length, 1)
+  assert.equal(engine.pendingCount, 0)
   engine.dispose()
 })
 
 test('model notices fall back to Server酱 and clear without a web ack', async () => {
-  const ends: string[] = []
-  const { clock, engine, transport } = harness({}, (event, outcome) => {
-    ends.push(`${event.kind}:${outcome}`)
-  })
+  const { clock, engine, transport } = harness()
   engine.begin(makeEvent({ kind: 'notice', callId: 'notice-2', oneShot: true, noticeTitle: 'Build done' }))
   clock.advance(1500)
   await flush()
   assert.equal(transport.sent.length, 1)
   assert.equal(engine.pendingCount, 0)
-  assert.deepEqual(ends, ['notice:pushed'])
+  engine.dispose()
+})
+
+test('pendingNotices lists only active notices', async () => {
+  const { clock, engine } = harness()
+  const notice = makeEvent({ kind: 'notice', callId: 'notice-live', oneShot: true, noticeTitle: 'Build done' })
+  engine.begin(notice)
+  engine.begin(makeEvent())
+  assert.deepEqual(engine.pendingNotices().map(event => event.callId), ['notice-live'])
+  clock.advance(1500)
+  await flush()
+  engine.resolve(notice)
+  assert.deepEqual(engine.pendingNotices(), [])
   engine.dispose()
 })
 
@@ -263,15 +286,12 @@ test('dispose cancels pending timers and future pushes', async () => {
 })
 
 test('cancelWhere cancels matching records and ends notices', async () => {
-  const ends: string[] = []
-  const { clock, engine, transport } = harness({}, (event, outcome) => {
-    ends.push(`${event.kind}:${outcome}`)
-  })
+  const { clock, engine, transport } = harness()
   engine.begin(makeEvent())
   engine.begin(makeEvent({ kind: 'notice', callId: 'notice-1', oneShot: true, noticeTitle: 'Build done' }))
   engine.cancelWhere(event => event.kind === 'notice')
   assert.equal(engine.pendingCount, 1)
-  assert.deepEqual(ends, ['notice:suppressed'])
+  assert.deepEqual(engine.pendingNotices(), [])
   engine.cancelWhere(event => event.kind === 'approval')
   assert.equal(engine.pendingCount, 0)
   clock.advance(2000)
@@ -280,13 +300,10 @@ test('cancelWhere cancels matching records and ends notices', async () => {
   engine.dispose()
 })
 
-test('dispose clears pending notice projections before tearing down', () => {
-  const ends: string[] = []
-  const { engine } = harness({}, (event, outcome) => {
-    ends.push(`${event.kind}:${outcome}`)
-  })
+test('dispose clears pending notices before tearing down', () => {
+  const { engine } = harness()
   engine.begin(makeEvent({ kind: 'notice', callId: 'notice-dispose', oneShot: true, noticeTitle: 'Build done' }))
   engine.dispose()
   assert.equal(engine.pendingCount, 0)
-  assert.deepEqual(ends, ['notice:suppressed'])
+  assert.deepEqual(engine.pendingNotices(), [])
 })

@@ -1,15 +1,15 @@
 /** Per-conversation turn-done switch in the Session header. */
 import { useSyncExternalStore, type CSSProperties } from 'react'
-import type { ClientConfig, SessionListSnapshot } from './types.ts'
+import type { ClientConfig } from './types.ts'
 import type { Translate } from './locale.ts'
+import type { SessionOverrides } from './session-store.ts'
 
 export interface SessionTurnToggleProps {
   readonly sessionId?: string
   readonly currentSessionId?: () => string | undefined
   readonly t: Translate
   readonly getConfig: () => ClientConfig
-  readonly subscribe: (listener: () => void) => () => void
-  readonly getSnapshot: () => SessionListSnapshot
+  readonly overrides: SessionOverrides
   readonly onToggle: (sessionId: string, next: boolean) => void
 }
 
@@ -36,27 +36,20 @@ const enabledStyle: CSSProperties = {
   background: 'color-mix(in srgb, var(--dsw-alias-accent, #4f46e5) 8%, transparent)',
 }
 
-function noticeState(snapshot: SessionListSnapshot, sessionId: string): { turnDone?: unknown } | undefined {
-  const projected = snapshot.projectionsBySession?.[sessionId]?.values?.['mobileNotify']
-  if (typeof projected !== 'object' || projected === null) return undefined
-  return projected as { turnDone?: unknown }
-}
-
 export function SessionTurnToggle({
   sessionId,
   currentSessionId,
   t,
   getConfig,
-  subscribe,
-  getSnapshot,
+  overrides,
   onToggle,
 }: SessionTurnToggleProps) {
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  useSyncExternalStore(overrides.subscribe, overrides.getSnapshot)
   const target = sessionId === undefined || sessionId === '' ? currentSessionId?.() : sessionId
   if (target === undefined || target === '') return null
   const config = getConfig()
   if (!config.eventsLayer) return null
-  const override = noticeState(snapshot, target)?.turnDone
+  const override = overrides.get(target)
   const enabled = typeof override === 'boolean' ? override : config.turnDone
   return (
     <button

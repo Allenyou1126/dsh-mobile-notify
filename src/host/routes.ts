@@ -13,6 +13,7 @@ import type {
   AckVia,
   LastPush,
   Logger,
+  NormalizedEvent,
   Platform,
   PresenceInput,
   PushResult,
@@ -45,7 +46,9 @@ export interface RoutesDeps {
   sendTest: (signal: AbortSignal) => Promise<PushResult>
   layers: () => LayerStatus
   setSessionTurnDone: (sessionId: string, turnDone: boolean | null) => boolean | Promise<boolean>
-  projectionStatus: () => string
+  turnDoneOverrides: () => Record<string, boolean>
+  notices: () => readonly NormalizedEvent[]
+  storageStatus: () => string
 }
 
 interface ParseOk<T> { ok: true; value: T }
@@ -318,10 +321,49 @@ function bootstrap(res: ServerResponse, deps: RoutesDeps): void {
   }
 }
 
-function clientConfig(config: EffectiveConfig, layers: LayerStatus): unknown {
+/** One model notice as the page reads it from `GET /mobile/notices`. */
+export interface NoticeView {
+  readonly sessionId: string
+  readonly key: string
+  readonly title: string
+  readonly body?: string
+  readonly createdAt: number
+}
+
+/**
+ * Project queued notices onto the page payload. A notice without a Session or
+ * without its own title cannot be published into a conversation's pending
+ * state, so it stays a phone-only fallback.
+ */
+export function noticeViews(events: readonly NormalizedEvent[]): NoticeView[] {
+  const views: NoticeView[] = []
+  for (const event of events) {
+    if (event.kind !== 'notice') continue
+    if (event.sessionId === '') continue
+    const title = event.noticeTitle
+    if (typeof title !== 'string' || title === '') continue
+    const key = event.callId ?? event.eventId
+    views.push({
+      sessionId: event.sessionId,
+      key,
+      title,
+      ...(event.noticeBody === undefined ? {} : { body: event.noticeBody }),
+      createdAt: event.createdAt,
+    })
+  }
+  return views
+}
+
+function clientConfig(
+  config: EffectiveConfig,
+  layers: LayerStatus,
+  sessions: Record<string, boolean> = {},
+): unknown {
   return {
     contract: 1,
     layers,
+    /** Explicit per-Session turn-done overrides; a missing id follows `client.turnDone`. */
+    sessions,
     client: {
       inPage: config.notify.inPage,
       webNotification: config.notify.webNotification,
@@ -350,9 +392,10 @@ function health(config: EffectiveConfig, deps: RoutesDeps): unknown {
     version: deps.version,
     transport: config.transport,
     pending: deps.engine.pendingCount,
+    pendingNotices: deps.notices().length,
     presence: mapPresence(deps.presence.counts()),
     layers: deps.layers(),
-    projection: deps.projectionStatus(),
+    storage: deps.storageStatus(),
     lastPush: deps.health.lastPush ?? null,
   }
 }
@@ -421,7 +464,11 @@ export function registerRoutes(context: RouteContext, deps: RoutesDeps): () => v
   }, 'anonymous')
 
   register('GET', '/mobile/config', (req, res) => {
-    sendJson(res, 200, clientConfig(deps.config, deps.layers()))
+    sendJson(res, 200, clientConfig(deps.config, deps.layers(), deps.turnDoneOverrides()))
+  })
+
+  register('GET', '/mobile/notices', (req, res) => {
+    sendJson(res, 200, { notices: noticeViews(deps.notices()) })
   })
 
   register('POST', '/mobile/presence', async (req, res) => {
@@ -566,6 +613,7 @@ export const __test = {
   sendEmpty,
   ipKey,
   clientConfig,
+  noticeViews,
   health,
   parseSessionTurnDone,
   jsonContentType,

@@ -56,7 +56,7 @@ DSH Web 通知 bundle（Host + Client 双面），同一个 package 拆成三行
 | 服务端路由前缀 | `/mobile/*` |
 | Android 包名 | `top.allenyou.dsh` |
 | 契约版本 | `1` |
-| 目标 DSH | `0.2.3-alpha.2`（`engines.dsh` 为 `^0.2.3-alpha.2`；升 DSH 需重新回归） |
+| 目标 DSH | `0.3.0-alpha.1`（`engines.dsh` 为 `^0.2.3-alpha.4 || ^0.3.0-alpha.1`；升 DSH 需重新回归） |
 | 目标 Android Shell | `0.1.x`（[dsh-android-shell](../../../dsh-android-shell)） |
 | 推送 App | Server酱³ App（`com.ft07.serverchan.app3.server_app3`，支持 MiPush 与 `scopen`） |
 
@@ -64,6 +64,7 @@ DSH Web 通知 bundle（Host + Client 双面），同一个 package 拆成三行
 
 - 2026-11-21：M1/M2/M2.5 已实现并安装到目标 profile；`mobile_notify` Web-first 与按对话 turnDone 已实现，尚未安装到目标 profile；95 项单测与构建通过。配置卡位于 **Plugins → 移动通知 → Configuration**，普通配置经 `configEditor`、SendKey 经 `credentials` 保存；隔离 profile 中已验证图形保存、写入/清除 SendKey 且响应不含 key。
 - 2026-12-06：0.4.1 修复 DSH 0.2.3-alpha.4 兼容：`appendPluginRecord` 从 `dsh-session` 移到 `dsh-session-store`，Host 入口改为运行时解析两种包布局，避免 core 行 inactive 导致配置卡/Client 不加载。0.4.0 的三层拆分保留；120 项单测与构建通过；真实 profile 配置卡显示仍待用户重启后确认。
+- 2026-12-11：0.5.0 适配 DSH 0.3.0-alpha.1。按 DSH 文档把 `appendPluginRecord`/Session projection 从第三方插件移除：turnDone 改存插件自有 storage domain（`mobile_notify/turn_done`），模型通知改由 `GET /mobile/notices` + Client 5 秒轮询送达（`NOTICE_ACK_MS` 15 秒宽限）；`defineTool` 保留，`@deepseek-ai/dsh-tools` 改为 peer+dev，`@deepseek-ai/schemastery` 改为 dependencies。134 项单测与构建通过；真实 profile 验收待执行。
 - 已从目标 profile 移除 `dsh-web-ui-notify`；主实例已重启，配置卡与浮动提醒卡可用。
 - 本目录的“验收”仍是目标，不是已通过的结果；M3 真机（Server酱³/MiPush/`scopen`）按 [goals.md](goals.md) §7 逐条验证。
 - 不要把“代码能构建”当成功能完成；Server酱³/MiPush/`scopen` 必须真机验证。

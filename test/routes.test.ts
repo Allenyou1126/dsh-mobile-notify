@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseAck, parsePresence, parseSessionTurnDone } from '../src/host/routes.ts'
+import { __test, parseAck, parsePresence, parseSessionTurnDone } from '../src/host/routes.ts'
+import { makeConfig } from './helpers.ts'
 
 const validPresence = {
   contract: 1,
@@ -94,4 +95,32 @@ test('parseSessionTurnDone accepts boolean and null overrides', () => {
   assert.equal(parseSessionTurnDone({ sessionId: 'bad id', turnDone: true }).ok, false)
   assert.equal(parseSessionTurnDone({ sessionId: 'session-1', turnDone: 'yes' }).ok, false)
   assert.equal(parseSessionTurnDone(null).ok, false)
+})
+
+test('client config carries explicit per-session turn-done overrides', () => {
+  const payload = __test.clientConfig(makeConfig(), { events: true, tool: true }, { 'session-1': true }) as {
+    sessions: Record<string, boolean>
+  }
+  assert.deepEqual(payload.sessions, { 'session-1': true })
+})
+
+test('notice views expose exactly what the page publishes', () => {
+  const views = __test.noticeViews([
+    {
+      eventId: 'evt-1',
+      kind: 'notice',
+      sessionId: 'session-1',
+      callId: 'notice-1',
+      sessionTitle: '',
+      noticeTitle: 'Build done',
+      noticeBody: 'All tests pass.',
+      createdAt: 42,
+    },
+    { eventId: 'evt-2', kind: 'approval', sessionId: 'session-1', sessionTitle: '', createdAt: 43 },
+    { eventId: 'evt-3', kind: 'notice', sessionId: '', callId: 'notice-3', sessionTitle: '', createdAt: 44 },
+    { eventId: 'evt-4', kind: 'notice', sessionId: 'session-2', callId: 'notice-4', sessionTitle: '', createdAt: 45 },
+  ])
+  assert.deepEqual(views, [
+    { sessionId: 'session-1', key: 'notice-1', title: 'Build done', body: 'All tests pass.', createdAt: 42 },
+  ])
 })
